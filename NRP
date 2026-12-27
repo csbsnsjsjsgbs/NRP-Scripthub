@@ -1,0 +1,2847 @@
+--[[ Anime Pixel Legends Hub — NRP edition
+     Hub logic by Stizzyyy (https://rscripts.net/@Stizzyyy) · window, loading screen and theme: NRP UI
+     RightShift = show/hide menu (or the round NRP button) · F6 = pause everything ]]
+
+-- Optional: raw link of THIS script. Only needed if you want the hub to reload itself after teleports/reconnects.
+-- Leave empty to turn reload-after-teleport off (it will NOT load the original hub).
+local RELOAD_URL = ""
+
+--[[ Anime Pixel Legends Hub — PC + mobile
+     RightShift = show/hide menu · F6 = pause everything
+     Mode queue (story, raid, boss rush, elemental rush, world boss, guild boss, secret boss, arena, dungeon),
+     auto summon with gem protection, best team, levels, awakening, gear, crests, pets, ramen, guild, tavern, rewards, Extras. ]]
+
+if game.GameId ~= 10774764208 then return end -- Anime Pixel Legends only
+if not game:IsLoaded() then game.Loaded:Wait() end
+local G = getgenv()
+if G.HAPL and G.HAPL.Unload then pcall(G.HAPL.Unload) end
+local H = {conns = {}, insts = {}, alive = true, paused = false, queued = false}
+G.HAPL = H
+print("[Anime Pixel Legends Hub] by Stizzyyy · always free & keyless · rscripts.net/@Stizzyyy | Release stz-ddfec640d7120a29 | Author stz-auth-v1")
+function H.Unload() H.alive = false for _, c in ipairs(H.conns) do pcall(c.Disconnect, c) end for _, i in ipairs(H.insts) do pcall(i.Destroy, i) end end -- replaced once fully loaded
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TS = game:GetService("TweenService")
+local Http = game:GetService("HttpService")
+local RS = game:GetService("ReplicatedStorage")
+local RunS = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+while not Players.LocalPlayer do task.wait() end
+local LP = Players.LocalPlayer
+local okHui, HUI = pcall(function() return gethui and gethui() end)
+if not (okHui and HUI) then HUI = game:GetService("CoreGui") end
+
+local function conn(sig, f) local c = sig:Connect(function(...) pcall(f, ...) end) H.conns[#H.conns + 1] = c return c end
+local function inst(cls, p, parent) local i = Instance.new(cls) for k, v in pairs(p or {}) do i[k] = v end if parent then i.Parent = parent end return i end
+local function loop(dt, f) task.spawn(function() while H.alive do if not H.paused then pcall(f) end task.wait(type(dt) == "function" and dt() or dt) end end) end
+
+----------------------------------------------------------------- settings (auto-saved)
+local S = {
+	-- play
+	AutoSpecials = false, SpeedPick = "Fastest unlocked", WaveReset = 0, LowFx = false, GearAb = false,
+	Queue = false, Order = "WorldBoss,GuildBoss,BossRush,Raid,ElemRush,Arena,Dungeon,Story",
+	Story = "Off", StoryDiff = "Auto", StoryStage = 1, PowerGate = 80,
+	Retry = true, RestAfter = 3, RestMins = 10,
+	Revive = false, ReviveKeep = 0, ReviveMax = 5,
+	-- bosses
+	Raid = false, RaidBoss = "First unlocked", RaidDiff = "NORMAL",
+	Rush = false, RushPick = "First", RushBank = 0,
+	Elem = false, ElemBoss = "Any",
+	WB = false, GBoss = false, SecretFight = false, SecretPower = true,
+	Arena = false, ArenaMax = 110,
+	Dungeon = false, DungeonDiff = 1,
+	-- summon
+	Summon = false, Banner = "Standard", Tier = "Normal", Batch = 10, GemReserve = 5000, SummonMax = 0, StopMythic = true, Want = "",
+	FreeSummon = false, SkipAnim = false, GemCap = 0,
+	-- heroes
+	BestTeam = false, TeamMode = "Meta (2 front, healer, damage)", SwapLevel = 0, RarityFirst = false,
+	UseSecret = false, SecretMode = "New heroes only", SecretLimited = false,
+	AutoLevel = false, LevelWho = "Team", TargetLevel = 0, LevelOrder = "Lowest first",
+	Awaken = false, Dupes = false, Medals = false, Bond = false, Skill = false, SkillPath = "Branch 1 first",
+	ScrollKeep = 0,
+	-- gear
+	EquipGear = false, GearByRole = true, UpgradeGear = false, UpgradeMin = 1, Reforge = false, ReforgeTier = "A", Salvage = false, SalvageMax = 1, OreKeep = 0,
+	Crests = false, CrestRarity = 3, CrestKeep = 0,
+	-- pets
+	Hatch = false, EggKeep = 0, HatchBatch = 1, Beast = false, EquipPet = false, Fuse = false, SellPets = false, KeepPets = 2, KeepShiny = true,
+	-- ramen
+	Cook = false, Meal = "", MealKeep = 1, Eat = false,
+	-- guild + tavern
+	GuildDaily = false, Donate = 0, GuildClaims = false, GuildShop = false, GuildShopItems = "ekey,scroll,ore,crest,egg", TokenKeep = 0,
+	JoinGuild = false, GuildId = "", Tavern = false, TavernMax = 24, ProtectTeam = true,
+	-- rewards
+	Claims = false, LootBags = false, Codes = "", ArenaShop = false, ArenaShopItems = "gems,scroll,crest,egg,mtoken", Gifts = false, Tutorial = false,
+		-- loadouts, queue editor, config
+	QueueEdit = "WorldBoss", AutoLoadout = false, LoadoutMode = "raid", Loadouts = {},
+		CrestHeroes = "", RaidAutoBoss = false, CodesRetry = 300, WebCodes = false, CrestAutoEquip = false, CrestEquipMin = 1,
+	-- extras
+	Panel = true, Notify = true, AntiAFK = true, ReloadTP = true, No3D = false,
+}
+local CFG = "AnimePixelLegendsHub.json"
+pcall(function() local t = Http:JSONDecode(readfile(CFG)) for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end end)
+H.S = S
+local function save() pcall(function() writefile(CFG, Http:JSONEncode(S)) end) end
+local function configExport()
+	local ok, json = pcall(function() return Http:JSONEncode(S) end)
+	return ok and json or nil
+end
+local function configImport(text)
+	local ok, t = pcall(function() return Http:JSONDecode(text) end)
+	if not (ok and type(t) == "table") then return false, 0 end
+	local n = 0
+	for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v n += 1 end end
+	save()
+	return true, n
+end
+local function side(fn, ...) -- game module calls run in a throwaway thread: they can strip executor capabilities from the caller
+	local res
+	task.spawn(function(...) res = table.pack(pcall(fn, ...)) end, ...)
+	local t0 = os.clock()
+	while not res do if os.clock() - t0 > 10 then return nil end task.wait() end
+	if not res[1] then return nil end
+	return table.unpack(res, 2, res.n)
+end
+
+----------------------------------------------------------------- UI library (glass) · themes are shared by every Stizzyyy hub
+-- dark glassmorphism window + soft glass cards + liquid glass pills
+-- C keeps the same keys the hubs already use (clay = primary accent); C.accent2 = secondary accent
+
+-- if the ORIGINAL hub is also being executed (editor / autoexec), shut it down and remove its menu
+task.spawn(function()
+	local t0 = os.clock()
+	while H.alive and os.clock() - t0 < 45 do
+		if G.HAPL and G.HAPL ~= H then
+			if type(G.HAPL.Unload) == "function" then pcall(G.HAPL.Unload) end
+			G.HAPL = H
+		end
+		local spots = {}
+		pcall(function() spots[#spots + 1] = gethui() end)
+		pcall(function() spots[#spots + 1] = game:GetService("CoreGui") end)
+		spots[#spots + 1] = LP:FindFirstChild("PlayerGui")
+		for _, sp in ipairs(spots) do
+			for _, g in ipairs(sp:GetChildren()) do
+				if g:IsA("ScreenGui") and g.Name:match("^HPUI%d+T?$") then pcall(g.Destroy, g) end
+			end
+		end
+		task.wait(0.25)
+	end
+end)
+
+local CHANGELOG = {
+	{"2026-12-27", "After a big update, the first start now shows what is new."},
+	{"2026-12-26", "Fixed the menu shadow sitting too high above the window."},
+	{"2026-12-26", "Streamer mode (Theme tab): the hub starts hidden and stays off your screen until you press RightShift.", true},
+	{"2026-12-19", "New: auto redeem Secret / Divine hero items (new heroes only, or extra grades too), a Classic team style (1 tank, 2 fighters, 1 healer), a Top rarity first option for the team, and gear picked by each hero's role (supports get support stats, tanks get tank stats)."},
+	{"2026-12-15", "Stop-all now also cancels a Story retry or secret fight that was waiting, and a reforge that ran out of ore retries later instead of being marked finished (cycling the toggle clears it)."},
+	{"2026-12-15", "Reforge now respects Keep ore and stops on a completed piece (the server's hit/out reply), stop-all also turns off the game's story repeat, a refused pet in a loadout is reported, and a revive waiting to send is cancelled by disable, pause or unload."},
+	{"2026-12-15", "Fixes from the review: reforge no longer errors on the tier, pet fusion accepts the game's single fodder id, loadouts also take off gear they did not save, stop-all really stops speed / wave reset / reconnect, reduced effects sends the game's OFF value, a fast unload no longer leaks the Theme tab, and the free-summon text and story wave are shown correctly."},
+	{"2026-12-15", "Gear: the reforge target is now a tier (C, B, A, S or X) like the game uses, instead of a number the server refused."},
+	{"2026-12-15", "Codes: new 'fetch codes from the web' option reads the public lists (RobloxDen + Beebom) and tries new ones; codes that need a higher level retry in an hour."},
+	{"2026-12-15", "Crests: a waiting crest is resolved by itself - equipped when it meets your minimum rarity and is not worse than the worn one, otherwise KEEP OLD - by pressing the game's own button, so the crest window closes."},
+	{"2026-12-15", "Rarities are shown by name (Common, Epic, Legendary...) instead of numbers, for crests and gear."},
+	{"2026-12-15", "Crests: new 'auto equip new crests' option - a waiting crest is equipped on its hero by itself, with a minimum rarity and never over a better crest."},
+	{"2026-12-15", "Pets: sell / fuse / equip best now use pet ids, not bag positions, so they actually work again."},
+	{"2026-12-15", "Crests: the roll now reads the real crest rarity (it always read 0), and you can choose which heroes it rolls for."},
+	{"2026-12-15", "Codes: a code is only marked used when the server accepts it, it shows the answer, and failures retry after 5 minutes. New lines count as commas."},
+	{"2026-12-15", "Tutorial: sends the same 'done' the game sends, three times."},
+	{"2026-12-15", "Raid: new option to pick the strongest raid boss your power can beat."},
+	{"2026-12-15", "Extras: config import / export, so a whole setup can be copied and loaded back."},
+	{"2026-12-15", "Queue order is a dropdown with add / remove / up / down instead of typing."},
+	{"2026-12-15", "Gamemode loadouts: save the team, pet and gear for each mode and switch to them automatically."},
+	{"2026-12-15", "Team style: new 'Team up buffs' option that favours heroes with active team-up bonuses."},
+	{"2026-12-09", "Extras: automatic reconnect after connection loss or timeout, with saved settings and five delayed retries."}, -- newest first; add a line for every change, it shows in the menu under Extras > Changelog
+	{"2026-12-08", "Reloading after a teleport now always picks up the newest version (it could reuse an older cached copy)."},
+	{"2026-12-06", "Released."},
+}
+local function set3d(on) -- 3D off: Roblox shows white behind the menu, so lay a black screen under it
+	local RunS3 = game:GetService("RunService") pcall(RunS3.Set3dRenderingEnabled, RunS3, on)
+	local G = getgenv and getgenv() or _G
+	if on then if G.StizzyyyBlack then pcall(G.StizzyyyBlack.Destroy, G.StizzyyyBlack) G.StizzyyyBlack = nil end return end
+	if G.StizzyyyBlack and G.StizzyyyBlack.Parent then return end
+	pcall(function()
+		local ok, root = pcall(function() return gethui and gethui() end)
+		local sg = Instance.new("ScreenGui") sg.Name = "StizzyyyBlack" sg.IgnoreGuiInset = true sg.ResetOnSpawn = false sg.DisplayOrder = -1
+		local f = Instance.new("Frame") f.Size = UDim2.fromScale(1, 1) f.BackgroundColor3 = Color3.new(0, 0, 0) f.BorderSizePixel = 0 f.Parent = sg
+		sg.Parent = ok and root or game:GetService("CoreGui") G.StizzyyyBlack = sg
+	end)
+end
+----------------------------------------------------------------- NRP UI (black & silver) + loading screen
+local NRPLib = (function()
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+
+-- LOGO ASSET LOADER:
+-- 1. Replace with your own uploaded decal ID if desired (e.g., "rbxassetid://123456789")
+-- 2. Or supply a direct hosted PNG image URL (Imgur, Discord attachment CDN, etc.)
+local CUSTOM_LOGO_ID = "rbxassetid://10734975692" -- Reliable fallback asset
+
+local NRP_LOGO_B64 = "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"
+local function b64decode(data)
+	local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local map = {}
+	for i = 1, 64 do map[chars:byte(i)] = i - 1 end
+	local out, n = table.create(#data // 4 + 1), 0
+	for i = 1, #data - 3, 4 do
+		local a, b, c, d = data:byte(i, i + 3)
+		local v = map[a] * 262144 + map[b] * 4096 + (map[c] or 0) * 64 + (map[d] or 0)
+		n += 1
+		out[n] = string.char(v // 65536, (v // 256) % 256, v % 256)
+		if c == 61 then out[n] = out[n]:sub(1, 1) elseif d == 61 then out[n] = out[n]:sub(1, 2) end
+	end
+	return table.concat(out)
+end
+-- the NRP logo is embedded in the script, written to a file and loaded as a custom asset
+local function resolveLogoAsset()
+	local getter = getcustomasset or getsynasset
+	if typeof(writefile) == "function" and typeof(getter) == "function" then
+		local filename = "NRP_Logo_Asset_v2.png"
+		if not (isfile and isfile(filename)) then
+			pcall(function() writefile(filename, b64decode(NRP_LOGO_B64)) end)
+		end
+		if isfile and isfile(filename) then
+			local ok, id = pcall(getter, filename)
+			if ok and id then return id end
+		end
+	end
+	return CUSTOM_LOGO_ID
+end
+local NRP_LOGO_ASSET = resolveLogoAsset()
+
+-- ===== LOADING SCREEN (blocks ~9.5s, then the menu builds) =====
+do
+	local StarterGui = game:GetService("StarterGui")
+	local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+	local Lighting = game:GetService("Lighting")
+	local colorSequence2 = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(110, 115, 125)),
+		ColorSequenceKeypoint.new(0.25, Color3.fromRGB(200, 205, 215)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.75, Color3.fromRGB(170, 175, 185)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(110, 115, 125))
+	})
+	local silverAccent = Color3.fromRGB(215, 220, 230)
+	local BlurEffect
+	local T_LOAD_START = 0.6
+	local T_LOAD_DUR = 4.5
+	local T_BURST = 7.2
+	local T_FADE_OUT = 8.0
+	local T_END = 9.5
+
+	local function tweenTo(o, t, props)
+		return TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+	end
+	local function addFlowGradient(parent, speed)
+		local dur = speed or 1.6
+		local g = Instance.new("UIGradient")
+		g.Color = colorSequence2
+		g.Rotation = 0
+		g.Offset = Vector2.new(-1, 0)
+		g.Parent = parent
+		task.spawn(function()
+			while parent.Parent do
+				g.Offset = Vector2.new(-1, 0)
+				local tw = TweenService:Create(g, TweenInfo.new(dur, Enum.EasingStyle.Linear), { Offset = Vector2.new(1, 0) })
+				tw:Play()
+				tw.Completed:Wait()
+				task.wait(0.35)
+			end
+		end)
+		return g
+	end
+
+	pcall(function() StarterGui:SetCore("TopbarEnabled", false) end)
+	local old = PlayerGui:FindFirstChild("NRPIntro")
+	if old then old:Destroy() end
+	local ScreenGui2 = Instance.new("ScreenGui")
+	ScreenGui2.Name = "NRPIntro"
+	ScreenGui2.ResetOnSpawn = false
+	ScreenGui2.IgnoreGuiInset = true
+	ScreenGui2.DisplayOrder = 1000
+	ScreenGui2.Parent = PlayerGui
+	local aliveIntro = true
+
+	local bg = Instance.new("Frame", ScreenGui2)
+	bg.Size = UDim2.new(1, 0, 1, 0)
+	bg.BackgroundColor3 = Color3.fromRGB(5, 5, 6)
+	bg.BorderSizePixel = 0
+	bg.ZIndex = 0
+
+	BlurEffect = Instance.new("BlurEffect")
+	BlurEffect.Name = "NRPIntroBlur"
+	BlurEffect.Size = 0
+	BlurEffect.Parent = Lighting
+	tweenTo(BlurEffect, 1.2, { Size = 24 }):Play()
+
+	local scan = Instance.new("Frame", ScreenGui2)
+	scan.Size = UDim2.new(1, 0, 1, 0)
+	scan.BackgroundColor3 = Color3.fromRGB(240, 245, 255)
+	scan.BackgroundTransparency = 0.98
+	scan.BorderSizePixel = 0
+	scan.ZIndex = 2
+	task.spawn(function()
+		local t = 0
+		while ScreenGui2.Parent and aliveIntro do
+			task.wait()
+			t += 0.02
+			scan.BackgroundTransparency = 0.95 + math.sin(t) * 0.03
+		end
+	end)
+
+	local titleFrame = Instance.new("Frame", ScreenGui2)
+	titleFrame.Size = UDim2.new(0, 0, 0, 0)
+	titleFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	titleFrame.Position = UDim2.new(0.5, 0, 0.45, 0)
+	titleFrame.BackgroundTransparency = 1
+	titleFrame.ZIndex = 10
+
+	local title = Instance.new("TextLabel", titleFrame)
+	title.Size = UDim2.new(1, 0, 1, 0)
+	title.BackgroundTransparency = 1
+	title.Text = "NRP"
+	title.TextColor3 = Color3.fromRGB(255, 255, 255)
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 65
+	title.ZIndex = 10
+	addFlowGradient(title, 1.6)
+	task.spawn(function()
+		while ScreenGui2.Parent and aliveIntro do
+			task.wait(math.random(1, 4) / 10)
+			if math.random() < 0.6 then
+				for _ = 1, math.random(2, 5) do
+					title.TextColor3 = Color3.fromRGB(15, 15, 18)
+					task.wait(0.04)
+					title.TextColor3 = Color3.fromRGB(255, 255, 255)
+					task.wait(0.03)
+				end
+				title.TextColor3 = Color3.fromRGB(255, 255, 255)
+			end
+			if math.random() < 0.35 then
+				title.Position = UDim2.new(math.random(-5, 5) / 100, 0, math.random(-5, 5) / 100, 0)
+				task.wait(0.03)
+				title.Position = UDim2.new(0, 0, 0, 0)
+			end
+		end
+	end)
+
+	local pct = Instance.new("TextLabel", ScreenGui2)
+	pct.Size = UDim2.new(0, 160, 0, 60)
+	pct.AnchorPoint = Vector2.new(0.5, 0.5)
+	pct.Position = UDim2.new(0.5, 0, 0.78, 0)
+	pct.BackgroundTransparency = 1
+	pct.Text = "0%"
+	pct.TextColor3 = Color3.fromRGB(255, 255, 255)
+	pct.Font = Enum.Font.GothamBlack
+	pct.TextSize = 40
+	pct.ZIndex = 5
+	addFlowGradient(pct, 1.4)
+
+	local statusLbl = Instance.new("TextLabel", ScreenGui2)
+	statusLbl.Size = UDim2.new(0, 400, 0, 20)
+	statusLbl.AnchorPoint = Vector2.new(0.5, 0.5)
+	statusLbl.Position = UDim2.new(0.5, 0, 0.86, 0)
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.Text = "Initializing..."
+	statusLbl.TextColor3 = silverAccent
+	statusLbl.Font = Enum.Font.GothamBold
+	statusLbl.TextSize = 12
+	statusLbl.TextTransparency = 0.2
+	statusLbl.ZIndex = 5
+
+	local statusSteps = {
+		{ t = 0.0, txt = "Initializing NRP..." },
+		{ t = 0.8, txt = "Loading modules..." },
+		{ t = 1.8, txt = "Connecting to server..." },
+		{ t = 2.8, txt = "Fetching game data..." },
+		{ t = 3.6, txt = "Preparing interface..." },
+		{ t = 4.2, txt = "Polishing chrome..." },
+		{ t = 4.6, txt = "Ready!" },
+	}
+
+	task.spawn(function()
+		pcall(function()
+			local s = Instance.new("Sound")
+			s.SoundId = "rbxassetid://111743516263186"
+			s.Volume = 0.7
+			s.Parent = ScreenGui2
+			s:Play()
+		end)
+	end)
+
+	task.delay(0.1, function()
+		tweenTo(titleFrame, 0.8, { Size = UDim2.new(0, 350, 0, 80) }):Play()
+	end)
+
+	task.delay(T_LOAD_START, function()
+		local dur = T_LOAD_DUR
+		local start = tick()
+		local stepIdx = 1
+		task.spawn(function()
+			while ScreenGui2.Parent and aliveIntro do
+				local p = math.min((tick() - start) / dur, 1)
+				pct.Text = math.floor(p * 100) .. "%"
+				local elapsed = tick() - start
+				for i = #statusSteps, 1, -1 do
+					if elapsed >= statusSteps[i].t then
+						if stepIdx ~= i then
+							stepIdx = i
+							statusLbl.Text = statusSteps[i].txt
+							statusLbl.TextTransparency = 1
+							TweenService:Create(statusLbl, TweenInfo.new(0.3), { TextTransparency = 0.2 }):Play()
+						end
+						break
+					end
+				end
+				if p >= 1 then break end
+				task.wait(0.04)
+			end
+			pct.Text = "100%"
+			statusLbl.Text = "Ready!"
+		end)
+	end)
+
+	task.delay(T_BURST, function()
+		for _ = 1, 35 do
+			local f = Instance.new("Frame", ScreenGui2)
+			local sz = math.random(3, 7)
+			f.Size = UDim2.new(0, sz, 0, sz)
+			f.Position = UDim2.new(0.5 + (math.random() - 0.5) * 0.03, 0, 0.78 + (math.random() - 0.5) * 0.03, 0)
+			f.BackgroundColor3 = (math.random() > 0.5) and Color3.fromRGB(255, 255, 255) or silverAccent
+			f.BackgroundTransparency = 0.15
+			f.BorderSizePixel = 0
+			f.ZIndex = 10
+			Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+			local px = 0.5 + (math.random() - 0.5) * 0.6
+			local py = 0.78 + (math.random() - 0.5) * 0.6
+			local d = 0.3 + math.random() * 0.4
+			TweenService:Create(f, TweenInfo.new(d, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.new(px, 0, py, 0),
+				BackgroundTransparency = 1,
+				Size = UDim2.new(0, 0, 0, 0)
+			}):Play()
+			task.delay(d, function() pcall(function() f:Destroy() end) end)
+		end
+	end)
+
+	task.delay(T_FADE_OUT, function()
+		if not aliveIntro then return end
+		local n9 = 0.6
+		tweenTo(title, 0.6, { TextTransparency = 1 }):Play()
+		tweenTo(pct, 0.6, { TextTransparency = 1 }):Play()
+		tweenTo(statusLbl, 0.5, { TextTransparency = 1 }):Play()
+		tweenTo(scan, n9, { BackgroundTransparency = 1 }):Play()
+		if BlurEffect then
+			tweenTo(BlurEffect, n9 + 0.3, { Size = 0 }):Play()
+		end
+	end)
+
+	task.delay(T_END, function()
+		if not aliveIntro then return end
+		aliveIntro = false
+		if BlurEffect then
+			tweenTo(BlurEffect, 0.3, { Size = 0 }):Play()
+		end
+		pcall(function() if BlurEffect then BlurEffect:Destroy() end end)
+		pcall(function() if ScreenGui2 then ScreenGui2:Destroy() end end)
+		pcall(function() StarterGui:SetCore("TopbarEnabled", true) end)
+	end)
+
+	task.wait(T_END)
+end
+
+-- Black and Silver Theme Palette
+local Theme = {
+	Bg = Color3.fromRGB(10, 10, 12),
+	Side = Color3.fromRGB(15, 15, 17),
+	Card = Color3.fromRGB(18, 18, 22),
+	Row = Color3.fromRGB(24, 24, 28),
+	RowHi = Color3.fromRGB(36, 36, 42),
+	Stroke = Color3.fromRGB(55, 55, 65),
+	Text = Color3.fromRGB(240, 242, 245),
+	Sub = Color3.fromRGB(145, 150, 160),
+	Accent = Color3.fromRGB(215, 220, 230),
+	AccentHi = Color3.fromRGB(255, 255, 255),
+	Off = Color3.fromRGB(38, 38, 44),
+	Danger = Color3.fromRGB(225, 60, 70),
+}
+
+local ICONS = {
+	auto = "rbxassetid://10709782230",
+	hub = "rbxassetid://10734975692",
+	level = "rbxassetid://10747363465",
+	potion = "rbxassetid://10734883986",
+	sell = "rbxassetid://10709811110",
+	misc = "rbxassetid://10734950309",
+	search = "rbxassetid://10734943674",
+	minus = "rbxassetid://10734896206",
+	close = "rbxassetid://10747384394",
+}
+
+local LEFT, CENTER, RIGHT = Enum.TextXAlignment.Left, Enum.TextXAlignment.Center, Enum.TextXAlignment.Right
+
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	if o:IsA("GuiObject") then o.BorderSizePixel = 0 end
+	if o:IsA("GuiButton") then o.AutoButtonColor = false end
+	for k, v in pairs(props or {}) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function corner(o, r) return new("UICorner", { CornerRadius = UDim.new(0, r or 6) }, o) end
+local function stroke(o, col, th)
+	return new("UIStroke", { Color = col or Theme.Stroke, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+end
+local function pad(o, l, t, r, b)
+	return new("UIPadding", {
+		PaddingLeft = UDim.new(0, l or 0), PaddingTop = UDim.new(0, t or 0),
+		PaddingRight = UDim.new(0, r or 0), PaddingBottom = UDim.new(0, b or 0)
+	}, o)
+end
+local function list(o, gap, dir)
+	return new("UIListLayout", {
+		Padding = UDim.new(0, gap or 6), SortOrder = Enum.SortOrder.LayoutOrder,
+		FillDirection = dir or Enum.FillDirection.Vertical
+	}, o)
+end
+local function tween(o, t, props)
+	TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+local function mkLabel(props, parent)
+	props.BackgroundTransparency = 1
+	props.Font = props.Font or Enum.Font.GothamMedium
+	props.TextColor3 = props.TextColor3 or Theme.Text
+	props.TextSize = props.TextSize or 12
+	props.Text = props.Text or ""
+	return new("TextLabel", props, parent)
+end
+local function isPress(i)
+	return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+end
+local function isMove(i)
+	return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
+end
+
+local function MakeUI(cfg)
+	local W = {}
+	local CORNER_R = 10
+	local Conns, Flags = {}, {}
+	local current
+	local loading, dirty = false, false
+	local toastOrder = 0
+
+	local function connect(sig, fn)
+		local c = sig:Connect(fn)
+		Conns[#Conns + 1] = c
+		return c
+	end
+	local function fire(cb, ...)
+		if not cb then return end
+		local args = { ... }
+		task.spawn(function()
+			local ok, err = pcall(cb, table.unpack(args))
+			if not ok then warn("[NRP] callback error: " .. tostring(err)) end
+		end)
+	end
+
+	local canFile = typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+	local function save()
+		if not canFile then return end
+		local data = {}
+		for flag, obj in pairs(Flags) do data[flag] = obj.Value end
+		pcall(function()
+			if typeof(makefolder) == "function" and typeof(isfolder) == "function" and not isfolder(cfg.Folder) then
+				makefolder(cfg.Folder)
+			end
+			writefile(cfg.Folder .. "/" .. cfg.File, HttpService:JSONEncode(data))
+		end)
+	end
+	local function changed()
+		if loading or dirty then return end
+		dirty = true
+		task.delay(0.6, function()
+			dirty = false
+			save()
+		end)
+	end
+
+	local function cleanOld()
+		local spots = {}
+		pcall(function() spots[#spots + 1] = gethui() end)
+		pcall(function() spots[#spots + 1] = game:GetService("CoreGui") end)
+		spots[#spots + 1] = LocalPlayer:FindFirstChild("PlayerGui")
+		for _, s in ipairs(spots) do
+			local old = s and s:FindFirstChild(cfg.GuiName)
+			if old then old:Destroy() end
+		end
+	end
+	cleanOld()
+
+	local gui = new("ScreenGui", {
+		Name = cfg.GuiName, ResetOnSpawn = false, DisplayOrder = 999,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true
+	})
+	pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
+	local okParent = pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+	if not okParent or not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+	W.Gui = gui
+
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1024, 768)
+	local w, h = math.min(700, vp.X - 24), math.min(430, vp.Y - 24)
+
+	local main = new("Frame", {
+		Name = "Main", Active = true, ClipsDescendants = true,
+		Size = UDim2.fromOffset(w, h),
+		Position = UDim2.new(0.5, -w / 2, 0.5, -h / 2),
+		BackgroundColor3 = Theme.Bg
+	}, gui)
+	corner(main, 10)
+	stroke(main)
+	W.Main = main
+
+	local side = new("Frame", { Size = UDim2.new(0, 150, 1, -22), BackgroundColor3 = Theme.Side }, main)
+	corner(side, CORNER_R)
+	new("Frame", { Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.fromScale(0.5, 0), BackgroundColor3 = Theme.Side }, side)
+	new("Frame", { Size = UDim2.new(1, 0, 0, CORNER_R), Position = UDim2.new(0, 0, 1, -CORNER_R), BackgroundColor3 = Theme.Side }, side)
+	new("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(1, -1, 0, 0), BackgroundColor3 = Theme.Stroke }, side)
+
+	-- Top-Left Header Container
+	local sideHeader = new("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1, Active = true, ZIndex = 5 }, side)
+	new("ImageLabel", {
+		Name = "SideLogo", Size = UDim2.fromOffset(26, 26), Position = UDim2.new(0, 10, 0.5, -13),
+		BackgroundTransparency = 1, Image = NRP_LOGO_ASSET, ImageColor3 = Theme.AccentHi,
+		ScaleType = Enum.ScaleType.Fit, ZIndex = 6
+	}, sideHeader)
+	mkLabel({
+		Text = cfg.Name, Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Theme.AccentHi,
+		Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(42, 0), TextXAlignment = LEFT,
+		ZIndex = 6
+	}, sideHeader)
+	new("Frame", { Size = UDim2.new(1, -1, 0, 1), Position = UDim2.fromOffset(0, 42), BackgroundColor3 = Theme.Stroke }, side)
+
+	local tabList = new("ScrollingFrame", {
+		Size = UDim2.new(1, -16, 1, -56), Position = UDim2.fromOffset(8, 52), BackgroundTransparency = 1,
+		ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y
+	}, side)
+	list(tabList, 3)
+
+	local header = new("Frame", {
+		Active = true, Size = UDim2.new(1, -150, 0, 42), Position = UDim2.fromOffset(150, 0), BackgroundTransparency = 1
+	}, main)
+	new("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = Theme.Stroke }, header)
+
+	local searchBox = new("Frame", {
+		Size = UDim2.new(1, -92, 0, 28), Position = UDim2.fromOffset(10, 7), BackgroundColor3 = Theme.Row
+	}, header)
+	corner(searchBox, 6)
+	stroke(searchBox)
+	new("ImageLabel", {
+		Image = ICONS.search, ImageColor3 = Theme.Sub, BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(8, 7)
+	}, searchBox)
+	local search = new("TextBox", {
+		Size = UDim2.new(1, -32, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1,
+		Text = "", PlaceholderText = "Search", PlaceholderColor3 = Theme.Sub, TextColor3 = Theme.Text,
+		Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = LEFT, ClearTextOnFocus = false
+	}, searchBox)
+
+	local hideBtn = new("TextButton", {
+		Text = "", Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -70, 0, 7), BackgroundColor3 = Theme.Row
+	}, header)
+	corner(hideBtn, 6)
+	local hideIc = new("ImageLabel", {
+		Image = ICONS.minus, ImageColor3 = Theme.Sub, BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(7, 7)
+	}, hideBtn)
+	connect(hideBtn.MouseEnter, function()
+		tween(hideBtn, 0.12, { BackgroundColor3 = Theme.RowHi })
+		tween(hideIc, 0.12, { ImageColor3 = Theme.Text })
+	end)
+	connect(hideBtn.MouseLeave, function()
+		tween(hideBtn, 0.12, { BackgroundColor3 = Theme.Row })
+		tween(hideIc, 0.12, { ImageColor3 = Theme.Sub })
+	end)
+
+	local closeBtn = new("TextButton", {
+		Text = "", Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -38, 0, 7), BackgroundColor3 = Theme.Row
+	}, header)
+	corner(closeBtn, 6)
+	local closeIc = new("ImageLabel", {
+		Image = ICONS.close, ImageColor3 = Theme.Sub, BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(7, 7)
+	}, closeBtn)
+	local closeArmed, closeToken = false, 0
+	local function closeIdle()
+		closeArmed = false
+		tween(closeBtn, 0.12, { BackgroundColor3 = Theme.Row })
+		tween(closeIc, 0.12, { ImageColor3 = Theme.Sub })
+	end
+	connect(closeBtn.MouseEnter, function()
+		if closeArmed then return end
+		tween(closeBtn, 0.12, { BackgroundColor3 = Theme.Danger })
+		tween(closeIc, 0.12, { ImageColor3 = Color3.new(1, 1, 1) })
+	end)
+	connect(closeBtn.MouseLeave, function()
+		if not closeArmed then closeIdle() end
+	end)
+
+	local content = new("Frame", {
+		Size = UDim2.new(1, -150, 1, -64), Position = UDim2.fromOffset(150, 42), BackgroundTransparency = 1,
+		ClipsDescendants = true
+	}, main)
+
+	local footer = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 22), Position = UDim2.new(0, 0, 1, -22), BackgroundColor3 = Theme.Side
+	}, main)
+	corner(footer, CORNER_R)
+	new("Frame", { Size = UDim2.new(1, 0, 0, CORNER_R), BackgroundColor3 = Theme.Side }, footer)
+	new("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = Theme.Stroke }, footer)
+	mkLabel({ Text = cfg.Version, Size = UDim2.fromScale(1, 1), TextSize = 10, TextColor3 = Theme.Sub }, footer)
+	local grip = new("TextButton", {
+		Text = "◢", TextSize = 12, Font = Enum.Font.GothamBold, TextColor3 = Theme.Sub,
+		BackgroundTransparency = 1, Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -22, 0, 0)
+	}, footer)
+
+	local function draggable(handle, target)
+		local dragging, startIn, startPos
+		connect(handle.InputBegan, function(i)
+			if isPress(i) then
+				dragging, startIn, startPos = true, i.Position, target.Position
+				local c
+				c = i.Changed:Connect(function()
+					if i.UserInputState == Enum.UserInputState.End then
+						dragging = false
+						c:Disconnect()
+					end
+				end)
+			end
+		end)
+		connect(UIS.InputChanged, function(i)
+			if dragging and isMove(i) then
+				local d = i.Position - startIn
+				target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+			end
+		end)
+	end
+	draggable(header, main)
+	draggable(sideHeader, main)
+
+	do
+		local resizing, startIn, startSize
+		connect(grip.InputBegan, function(i)
+			if isPress(i) then
+				resizing, startIn, startSize = true, i.Position, main.AbsoluteSize
+				local c
+				c = i.Changed:Connect(function()
+					if i.UserInputState == Enum.UserInputState.End then
+						resizing = false
+						c:Disconnect()
+					end
+				end)
+			end
+		end)
+		connect(UIS.InputChanged, function(i)
+			if resizing and isMove(i) then
+				local d = i.Position - startIn
+				local nw = math.clamp(startSize.X + d.X, 520, math.max(520, vp.X - 24))
+				local nh = math.clamp(startSize.Y + d.Y, 300, math.max(300, vp.Y - 24))
+				main.Size = UDim2.fromOffset(nw, nh)
+			end
+		end)
+	end
+
+	-- Floating Button Structure: Button housing an inner ImageLabel
+	local floatingBtn = new("TextButton", {
+		Name = "FloatingNRPButton", Text = "", Size = UDim2.fromOffset(50, 50),
+		Position = UDim2.new(0, 16, 0.5, -25), BackgroundColor3 = Theme.Card, Visible = false, ZIndex = 50
+	}, gui)
+	corner(floatingBtn, 25)
+	stroke(floatingBtn, Theme.Accent)
+	new("ImageLabel", {
+		Name = "LogoIcon", Size = UDim2.new(1, -12, 1, -12), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Image = NRP_LOGO_ASSET,
+		ImageColor3 = Color3.new(1, 1, 1), ScaleType = Enum.ScaleType.Fit, ZIndex = 51
+	}, floatingBtn)
+
+	local function setOpen(v)
+		main.Visible = v
+		if v then
+			floatingBtn.Visible = false
+		else
+			floatingBtn.Size = UDim2.fromOffset(0, 0)
+			floatingBtn.Position = UDim2.new(0, 41, 0.5, 0)
+			floatingBtn.Visible = true
+			TweenService:Create(floatingBtn, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Size = UDim2.fromOffset(50, 50),
+				Position = UDim2.new(0, 16, 0.5, -25)
+			}):Play()
+		end
+	end
+	W.SetOpen = setOpen
+	connect(hideBtn.MouseButton1Click, function() setOpen(false) end)
+
+	do
+		local down, moved, sp, si = false, false, nil, nil
+		connect(floatingBtn.InputBegan, function(i)
+			if isPress(i) then
+				down, moved, sp, si = true, false, floatingBtn.Position, i.Position
+				local c
+				c = i.Changed:Connect(function()
+					if i.UserInputState == Enum.UserInputState.End then
+						if down and not moved then
+							setOpen(true)
+						end
+						down = false
+						c:Disconnect()
+					end
+				end)
+			end
+		end)
+		connect(UIS.InputChanged, function(i)
+			if down and isMove(i) then
+				local d = i.Position - si
+				if d.Magnitude > 6 then moved = true end
+				if moved then
+					floatingBtn.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
+				end
+			end
+		end)
+	end
+
+	connect(closeBtn.MouseButton1Click, function()
+		if not closeArmed then
+			closeArmed = true
+			closeToken += 1
+			local my = closeToken
+			tween(closeBtn, 0.12, { BackgroundColor3 = Theme.Danger })
+			tween(closeIc, 0.12, { ImageColor3 = Color3.new(1, 1, 1) })
+			W:Notify("Close menu", "Click X again to close the menu and stop all features.", 2.5)
+			task.delay(2.5, function()
+				if closeArmed and my == closeToken then closeIdle() end
+			end)
+		else
+			closeArmed = false
+			if W.OnClose then W.OnClose() else W:Destroy() end
+		end
+	end)
+
+	connect(UIS.InputBegan, function(i, gp)
+		if not gp and i.KeyCode == Enum.KeyCode.RightShift then setOpen(not main.Visible) end
+	end)
+
+	local toasts = new("Frame", {
+		Size = UDim2.new(0, 250, 1, -24), Position = UDim2.new(1, -14, 0, 12),
+		AnchorPoint = Vector2.new(1, 0), BackgroundTransparency = 1
+	}, gui)
+	local tl = list(toasts, 6)
+	tl.VerticalAlignment = Enum.VerticalAlignment.Bottom
+	tl.HorizontalAlignment = Enum.HorizontalAlignment.Right
+
+	function W:Notify(t, msg, dur)
+		toastOrder += 1
+		local f = new("Frame", {
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundColor3 = Theme.Card, LayoutOrder = toastOrder
+		}, toasts)
+		corner(f, 8)
+		stroke(f, Theme.Accent)
+		pad(f, 10, 8, 10, 8)
+		list(f, 2)
+		mkLabel({
+			Text = tostring(t), Font = Enum.Font.GothamBold, TextColor3 = Theme.Accent, TextSize = 12,
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextXAlignment = LEFT,
+			TextWrapped = true, LayoutOrder = 1
+		}, f)
+		mkLabel({
+			Text = tostring(msg), TextColor3 = Theme.Text, TextSize = 11, TextXAlignment = LEFT,
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = 2
+		}, f)
+		task.delay(dur or 3, function()
+			if f.Parent then f:Destroy() end
+		end)
+	end
+
+	local function applySearch()
+		if not current then return end
+		local q = search.Text:lower()
+		for _, c in ipairs(current.Cards) do
+			local titleMatch = q == "" or c.Title:lower():find(q, 1, true) ~= nil
+			local any = false
+			for _, it in ipairs(c.Items) do
+				local m = titleMatch or it.Name:find(q, 1, true) ~= nil
+				it.Row.Visible = m
+				if m then any = true end
+			end
+			c.Frame.Visible = any or #c.Items == 0
+		end
+	end
+	connect(search:GetPropertyChangedSignal("Text"), applySearch)
+
+	local function setActive(t, on)
+		t.page.Visible = on
+		t.ind.Visible = on
+		t.btn.BackgroundTransparency = on and 0 or 1
+		local icCol = on and Theme.Accent or Theme.Sub
+		if t.ic:IsA("ImageLabel") then t.ic.ImageColor3 = icCol else t.ic.TextColor3 = icCol end
+		t.tx.TextColor3 = on and Theme.Text or Theme.Sub
+	end
+	local function select(t)
+		if current == t then return end
+		if current then setActive(current, false) end
+		current = t
+		setActive(t, true)
+		search.Text = ""
+		applySearch()
+	end
+
+	-- optional description line under a row's name (Desc = "...")
+	local function addDesc(r, o, nameLbl, rightPad, descY)
+		if not o.Desc or o.Desc == "" then return end
+		if nameLbl then
+			nameLbl.Position = UDim2.fromOffset(10, 6)
+			nameLbl.Size = UDim2.new(1, -rightPad, 0, 16)
+		end
+		mkLabel({
+			Text = o.Desc, TextColor3 = Theme.Sub, TextSize = 10, TextWrapped = true, TextXAlignment = LEFT,
+			TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromOffset(10, descY or 23),
+			Size = UDim2.new(1, -rightPad, 0, 0), AutomaticSize = Enum.AutomaticSize.Y
+		}, r)
+		r.AutomaticSize = Enum.AutomaticSize.Y
+		pad(r, 0, 0, 0, 8)
+	end
+
+	function W:Tab(name, icon)
+		local tab = { Cards = {}, Count = 0 }
+		tab.btn = new("TextButton", {
+			Text = "", Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Theme.Card, BackgroundTransparency = 1
+		}, tabList)
+		corner(tab.btn, 6)
+		tab.ind = new("Frame", {
+			Size = UDim2.fromOffset(3, 14), Position = UDim2.new(0, 0, 0.5, -7),
+			BackgroundColor3 = Theme.Accent, Visible = false
+		}, tab.btn)
+		corner(tab.ind, 2)
+		if type(icon) == "string" and icon:find("^rbx") then
+			tab.ic = new("ImageLabel", {
+				Image = icon, ImageColor3 = Theme.Sub, BackgroundTransparency = 1,
+				Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(10, 7)
+			}, tab.btn)
+		else
+			tab.ic = mkLabel({
+				Text = icon or "•", Size = UDim2.fromOffset(28, 30), Position = UDim2.fromOffset(4, 0),
+				TextSize = 14, TextColor3 = Theme.Sub
+			}, tab.btn)
+		end
+		tab.tx = mkLabel({
+			Text = name, Size = UDim2.new(1, -42, 1, 0), Position = UDim2.fromOffset(34, 0),
+			TextXAlignment = LEFT, TextColor3 = Theme.Sub
+		}, tab.btn)
+
+		local page = new("ScrollingFrame", {
+			Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false,
+			ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke,
+			AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(),
+			ScrollingDirection = Enum.ScrollingDirection.Y
+		}, content)
+		pad(page, 10, 10, 10, 10)
+		list(page, 8)
+		tab.page = page
+
+		local cols, left, right
+		local function ensureCols()
+			if cols then return end
+			cols = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = tab.Count }, page)
+			local cl = list(cols, 8, Enum.FillDirection.Horizontal)
+			cl.VerticalAlignment = Enum.VerticalAlignment.Top
+			left = new("Frame", { Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 1 }, cols)
+			list(left, 8)
+			right = new("Frame", { Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2 }, cols)
+			list(right, 8)
+		end
+
+		connect(tab.btn.MouseButton1Click, function() select(tab) end)
+
+		-- sideName: "left" / "right" (two columns), "full" (full width), nil = alternate columns
+		function tab:Card(cardTitle, sideName)
+			tab.Count += 1
+			local parentFrame
+			if sideName == "full" then
+				parentFrame = page
+			else
+				ensureCols()
+				parentFrame = (sideName == "left" and left) or (sideName == "right" and right) or (tab.Count % 2 == 1 and left or right)
+			end
+			local card = {}
+			local items = {}
+
+			local frame = new("Frame", {
+				Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = Theme.Card,
+				LayoutOrder = (sideName == "full") and tab.Count or 0
+			}, parentFrame)
+			corner(frame, 8)
+			stroke(frame)
+			list(frame, 0)
+
+			local head = new("TextButton", { Text = "", Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = 1 }, frame)
+			mkLabel({ Text = cardTitle, Font = Enum.Font.GothamBold, TextSize = 12, Size = UDim2.new(1, -30, 1, 0), Position = UDim2.fromOffset(10, 0), TextXAlignment = LEFT }, head)
+			local chev = mkLabel({ Text = "▼", TextSize = 9, TextColor3 = Theme.Sub, Size = UDim2.fromOffset(20, 28), Position = UDim2.new(1, -26, 0, 0) }, head)
+			local body = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2 }, frame)
+			pad(body, 8, 0, 8, 8)
+			list(body, 6)
+			connect(head.MouseButton1Click, function()
+				body.Visible = not body.Visible
+				chev.Text = body.Visible and "▼" or "▶"
+			end)
+
+			tab.Cards[#tab.Cards + 1] = { Title = cardTitle, Frame = frame, Items = items }
+
+			local function mkRow(hgt)
+				local r = new("Frame", { Size = UDim2.new(1, 0, 0, hgt), BackgroundColor3 = Theme.Row }, body)
+				corner(r, 6)
+				return r
+			end
+			local function reg(f, name)
+				items[#items + 1] = { Row = f, Name = tostring(name or ""):lower() }
+			end
+
+			function card:Toggle(o)
+				local r = mkRow(30)
+				local nameLbl = mkLabel({ Text = o.Name, Size = UDim2.new(1, -60, 1, 0), Position = UDim2.fromOffset(10, 0), TextXAlignment = LEFT }, r)
+				local hasDesc = o.Desc and o.Desc ~= ""
+				local sw = new("Frame", {
+					Size = UDim2.fromOffset(34, 18), BackgroundColor3 = Theme.Off,
+					Position = hasDesc and UDim2.new(1, -44, 0, 6) or UDim2.new(1, -44, 0.5, -9)
+				}, r)
+				corner(sw, 9)
+				local knob = new("Frame", { Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Theme.Sub }, sw)
+				corner(knob, 7)
+				addDesc(r, o, nameLbl, 60)
+				new("TextButton", { Text = "", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 3 }, r)
+				local btn = r:FindFirstChildOfClass("TextButton")
+				local obj = { Value = o.Default and true or false }
+				local function render(instant)
+					local col = obj.Value and Theme.Accent or Theme.Off
+					local knobCol = obj.Value and Theme.AccentHi or Theme.Sub
+					local pos = obj.Value and UDim2.fromOffset(18, 2) or UDim2.fromOffset(2, 2)
+					if instant then
+						sw.BackgroundColor3, knob.BackgroundColor3, knob.Position = col, knobCol, pos
+					else
+						tween(sw, 0.15, { BackgroundColor3 = col })
+						tween(knob, 0.15, { Position = pos, BackgroundColor3 = knobCol })
+					end
+				end
+				render(true)
+				function obj:Set(v, silent)
+					obj.Value = v and true or false
+					render(false)
+					if not silent then
+						fire(o.Callback, obj.Value)
+						changed()
+					end
+				end
+				connect(btn.MouseButton1Click, function() obj:Set(not obj.Value) end)
+				if o.Flag then Flags[o.Flag] = obj end
+				reg(r, o.Name)
+				return obj
+			end
+
+			function card:Button(o)
+				local hasDesc = o.Desc and o.Desc ~= ""
+				local txt = o.Name
+				if hasDesc then
+					txt = o.Name .. "\n<font size=\"10\" transparency=\"0.35\">" .. tostring(o.Desc):gsub("<", "&lt;") .. "</font>"
+				end
+				local b = new("TextButton", {
+					Text = txt, RichText = hasDesc and true or false, TextWrapped = true,
+					Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text,
+					Size = UDim2.new(1, 0, 0, hasDesc and 40 or 28), BackgroundColor3 = Theme.Row
+				}, body)
+				corner(b, 6)
+				connect(b.MouseEnter, function() tween(b, 0.12, { BackgroundColor3 = Theme.RowHi }) end)
+				connect(b.MouseLeave, function() tween(b, 0.12, { BackgroundColor3 = Theme.Row }) end)
+				connect(b.MouseButton1Click, function()
+					b.BackgroundColor3 = Theme.Accent
+					tween(b, 0.3, { BackgroundColor3 = Theme.Row })
+					fire(o.Callback)
+				end)
+				reg(b, o.Name)
+				return b
+			end
+
+			function card:Label(text)
+				local l = mkLabel({
+					Text = text, TextColor3 = Theme.Sub, TextSize = 11, TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top,
+					Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, RichText = true
+				}, body)
+				pad(l, 4, 2, 4, 2)
+				reg(l, text)
+				return l
+			end
+
+			function card:Paragraph(o)
+				local r = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = Theme.Row }, body)
+				corner(r, 6)
+				pad(r, 10, 8, 10, 8)
+				list(r, 3)
+				local t = mkLabel({ Text = o.Title or "", Font = Enum.Font.GothamBold, TextXAlignment = LEFT, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = 1 }, r)
+				local c = mkLabel({ Text = o.Content or "", TextColor3 = Theme.Sub, TextSize = 11, TextXAlignment = LEFT, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, LayoutOrder = 2 }, r)
+				local obj = {}
+				function obj:Set(v)
+					if type(v) ~= "table" then return end
+					if v.Title then t.Text = v.Title end
+					if v.Content then c.Text = v.Content end
+				end
+				reg(r, (o.Title or "") .. " " .. (o.Content or ""))
+				return obj
+			end
+
+			function card:Slider(o)
+				local min, max, step = o.Min or 0, o.Max or 100, o.Step or 1
+				local r = mkRow(44)
+				mkLabel({ Text = o.Name, Size = UDim2.new(1, -84, 0, 14), Position = UDim2.fromOffset(10, 5), TextXAlignment = LEFT }, r)
+				local val = mkLabel({ Size = UDim2.new(0, 64, 0, 14), Position = UDim2.new(1, -74, 0, 5), TextXAlignment = RIGHT, TextColor3 = Theme.Accent }, r)
+				local bar = new("Frame", { Size = UDim2.new(1, -20, 0, 6), Position = UDim2.fromOffset(10, 28), BackgroundColor3 = Theme.Off }, r)
+				corner(bar, 3)
+				local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent }, bar)
+				corner(fill, 3)
+				local knob = new("Frame", { Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = Theme.AccentHi }, bar)
+				corner(knob, 6)
+				local hit = new("TextButton", { Text = "", Size = UDim2.new(1, 0, 0, 22), Position = UDim2.fromOffset(0, 20), BackgroundTransparency = 1, ZIndex = 3 }, r)
+				if o.Desc and o.Desc ~= "" then
+					addDesc(r, { Desc = o.Desc }, nil, 20, 40)
+				end
+				local obj = { Value = math.clamp(o.Default or min, min, max) }
+				local function render()
+					local rel = max > min and (obj.Value - min) / (max - min) or 0
+					fill.Size = UDim2.fromScale(rel, 1)
+					knob.Position = UDim2.new(rel, 0, 0.5, 0)
+					val.Text = tostring(obj.Value) .. (o.Suffix and (" " .. o.Suffix) or "")
+				end
+				render()
+				local function apply(v, silent, force)
+					v = tonumber(v) or min
+					v = math.clamp(math.floor((v - min) / step + 0.5) * step + min, min, max)
+					if step < 1 then v = tonumber(string.format("%.3f", v)) end
+					local ch = v ~= obj.Value
+					obj.Value = v
+					render()
+					if (ch or force) and not silent then
+						fire(o.Callback, v)
+						changed()
+					end
+				end
+				function obj:Set(v, silent) apply(v, silent, true) end
+				local dragging = false
+				local function fromX(x)
+					local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+					apply(min + rel * (max - min))
+				end
+				connect(hit.InputBegan, function(i)
+					if isPress(i) then
+						dragging = true
+						page.ScrollingEnabled = false
+						fromX(i.Position.X)
+						local c
+						c = i.Changed:Connect(function()
+							if i.UserInputState == Enum.UserInputState.End then
+								dragging = false
+								page.ScrollingEnabled = true
+								c:Disconnect()
+							end
+						end)
+					end
+				end)
+				connect(UIS.InputChanged, function(i)
+					if dragging and isMove(i) then fromX(i.Position.X) end
+				end)
+				if o.Flag then Flags[o.Flag] = obj end
+				reg(r, o.Name)
+				return obj
+			end
+
+			function card:Input(o)
+				local r = mkRow(32)
+				mkLabel({ Text = o.Name, Size = UDim2.new(0.5, -10, 1, 0), Position = UDim2.fromOffset(10, 0), TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd }, r)
+				local tb = new("TextBox", {
+					Size = UDim2.new(0.5, -10, 0, 22), Position = UDim2.new(0.5, 0, 0.5, -11), BackgroundColor3 = Theme.Bg,
+					Text = tostring(o.Default or ""), PlaceholderText = o.Placeholder or "", PlaceholderColor3 = Theme.Sub,
+					TextColor3 = Theme.Text, Font = Enum.Font.GothamMedium, TextSize = 11, ClearTextOnFocus = false,
+					TextTruncate = Enum.TextTruncate.AtEnd
+				}, r)
+				corner(tb, 5)
+				stroke(tb)
+				local obj = { Value = tb.Text, Box = tb }
+				function obj:Set(v, silent)
+					tb.Text = tostring(v or "")
+					obj.Value = tb.Text
+					if not silent then
+						fire(o.Callback, obj.Value, false)
+						changed()
+					end
+				end
+				connect(tb.FocusLost, function(enter)
+					obj.Value = tb.Text
+					fire(o.Callback, tb.Text, enter)
+					changed()
+				end)
+				if o.Flag then Flags[o.Flag] = obj end
+				reg(r, o.Name)
+				return obj
+			end
+
+			function card:Dropdown(o)
+				local multi = o.Multi and true or false
+				local options = o.Options or {}
+				local sel, single = {}, nil
+				local obj = { Value = multi and {} or nil }
+				local buttons = {}
+
+				local box = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = Theme.Row }, body)
+				corner(box, 6)
+				list(box, 0)
+				local dh = new("TextButton", { Text = "", Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = 0 }, box)
+				mkLabel({ Text = o.Name, Size = UDim2.new(1, -30, 0, 14), Position = UDim2.fromOffset(10, 4), TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd }, dh)
+				local valLbl = mkLabel({ Size = UDim2.new(1, -30, 0, 16), Position = UDim2.fromOffset(10, 18), TextXAlignment = LEFT, TextColor3 = Theme.Accent, TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd }, dh)
+				local arrow = mkLabel({ Text = "▼", Size = UDim2.fromOffset(16, 16), Position = UDim2.new(1, -22, 0, 10), TextSize = 9, TextColor3 = Theme.Sub }, dh)
+				if o.Desc and o.Desc ~= "" then
+					local d = mkLabel({
+						Text = o.Desc, TextColor3 = Theme.Sub, TextSize = 10, TextWrapped = true, TextXAlignment = LEFT,
+						TextYAlignment = Enum.TextYAlignment.Top, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1
+					}, box)
+					pad(d, 10, 0, 10, 6)
+				end
+				local panel = new("ScrollingFrame", {
+					Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, ScrollBarThickness = 3,
+					ScrollBarImageColor3 = Theme.Stroke, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+					CanvasSize = UDim2.new(), Visible = false, LayoutOrder = 2
+				}, box)
+				pad(panel, 4, 0, 4, 6)
+				list(panel, 2)
+
+				local function selectedValue()
+					if not multi then return single end
+					local arr, seen = {}, {}
+					for _, n in ipairs(options) do
+						if sel[n] then arr[#arr + 1] = n seen[n] = true end
+					end
+					for n in pairs(sel) do
+						if not seen[n] then arr[#arr + 1] = n end
+					end
+					return arr
+				end
+				local function refreshHead()
+					if multi then
+						local n = 0
+						for _ in pairs(sel) do n += 1 end
+						valLbl.Text = n > 0 and (n .. " selected") or "None"
+					else
+						valLbl.Text = single and tostring(single) or "None"
+					end
+				end
+				local function paint()
+					for name, b in pairs(buttons) do
+						local on = multi and sel[name] or (not multi and single == name)
+						b.txt.TextColor3 = on and Theme.Accent or Theme.Text
+						b.chk.Visible = on and true or false
+					end
+				end
+				local function commit(silent)
+					obj.Value = selectedValue()
+					refreshHead()
+					paint()
+					if not silent then
+						fire(o.Callback, obj.Value)
+						changed()
+					end
+				end
+				local function pick(name)
+					if multi then
+						sel[name] = (not sel[name]) or nil
+					else
+						single = name
+						panel.Visible = false
+						arrow.Text = "▼"
+					end
+					commit()
+				end
+				local function rebuild()
+					for _, b in pairs(buttons) do b.btn:Destroy() end
+					buttons = {}
+					for i, name in ipairs(options) do
+						local b = new("TextButton", { Text = "", Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = Theme.RowHi, BackgroundTransparency = 1, LayoutOrder = i }, panel)
+						corner(b, 4)
+						local t = mkLabel({ Text = tostring(name), Size = UDim2.new(1, -30, 1, 0), Position = UDim2.fromOffset(8, 0), TextXAlignment = LEFT, TextSize = 11 }, b)
+						local c = mkLabel({ Text = "✓", Size = UDim2.fromOffset(20, 24), Position = UDim2.new(1, -24, 0, 0), TextColor3 = Theme.Accent, Visible = false }, b)
+						buttons[name] = { btn = b, txt = t, chk = c }
+						b.MouseEnter:Connect(function() b.BackgroundTransparency = 0.4 end)
+						b.MouseLeave:Connect(function() b.BackgroundTransparency = 1 end)
+						b.MouseButton1Click:Connect(function() pick(name) end)
+					end
+					panel.Size = UDim2.new(1, 0, 0, math.min(#options * 26 + 6, 156))
+					paint()
+				end
+
+				if multi then
+					for _, n in ipairs(o.Default or {}) do sel[tostring(n)] = true end
+				else
+					local d = o.Default
+					if type(d) == "table" then d = d[1] end
+					single = d ~= nil and tostring(d) or nil
+				end
+				obj.Value = selectedValue()
+				refreshHead()
+				rebuild()
+
+				function obj:Set(v, silent)
+					if multi then
+						sel = {}
+						if type(v) == "table" then
+							for _, n in ipairs(v) do sel[tostring(n)] = true end
+						elseif type(v) == "string" then
+							sel[v] = true
+						end
+					else
+						if type(v) == "table" then v = v[1] end
+						single = v ~= nil and tostring(v) or nil
+					end
+					commit(silent)
+				end
+				function obj:Refresh(newOptions)
+					options = newOptions or {}
+					rebuild()
+				end
+				connect(dh.MouseButton1Click, function()
+					panel.Visible = not panel.Visible
+					arrow.Text = panel.Visible and "▲" or "▼"
+				end)
+				if o.Flag then Flags[o.Flag] = obj end
+				reg(box, o.Name)
+				return obj
+			end
+
+			return card
+		end
+
+		if not current then select(tab) end
+		return tab
+	end
+
+	function W:LoadConfig()
+		if not canFile then return end
+		local ok, data = pcall(function()
+			local path = cfg.Folder .. "/" .. cfg.File
+			if isfile(path) then return HttpService:JSONDecode(readfile(path)) end
+		end)
+		if not ok or type(data) ~= "table" then return end
+		loading = true
+		for flag, val in pairs(data) do
+			local o = Flags[flag]
+			if o then pcall(o.Set, o, val) end
+		end
+		loading = false
+	end
+
+	function W:Destroy()
+		for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+		pcall(function() gui:Destroy() end)
+	end
+
+	return W
+end
+
+return { MakeUI = MakeUI, Theme = Theme, ICONS = ICONS }
+end)()
+
+----------------------------------------------------------------- NRP window + adapter (the hub talks to this)
+local NRP = NRPLib.MakeUI({
+	Name = "NRP", GuiName = "NRP_AnimePixelLegends", Version = "v1.0 · Anime Pixel Legends",
+	Folder = "NRPHubs", File = "AnimePixelLegends.json",
+})
+local Gui = NRP.Gui
+NRP.OnClose = function() if H.Unload then H.Unload() end end
+local C = { clay = NRPLib.Theme.Accent, red = NRPLib.Theme.Danger, bg = NRPLib.Theme.Card, stroke = NRPLib.Theme.Stroke, text = NRPLib.Theme.Text }
+
+local TAB_ICON = {
+	Play = NRPLib.ICONS.auto, Bosses = "⚔", Summon = "✦", Heroes = NRPLib.ICONS.level, Gear = "⚙",
+	Pets = "♥", Guild = "♛", Rewards = NRPLib.ICONS.potion, Extras = NRPLib.ICONS.misc,
+}
+local function clean(s) return (tostring(s):gsub("\u{200B}", "")) end
+local UI = { setters = {} }
+function UI.refresh() for _, f in ipairs(UI.setters) do pcall(f) end end -- repaint every control from S
+function UI.destroy() pcall(function() NRP:Destroy() end) end
+function UI.tab(name)
+	local nt = NRP:Tab(name, TAB_ICON[name])
+	local t = {}
+	local cur
+	local function card() if not cur then cur = nt:Card(name, "full") end return cur end
+	function t:section(text) cur = nt:Card(text, "full") end
+	function t:toggle(text, key, cb, d, store)
+		store = store or S
+		local o = card():Toggle({ Name = clean(text), Desc = d, Default = store[key], Callback = function(v) store[key] = v if cb then cb(v) end end })
+		UI.setters[#UI.setters + 1] = function() o:Set(store[key], true) end
+	end
+	function t:slider(text, key, min, max, step, cb, d, store)
+		store = store or S
+		local o = card():Slider({ Name = text, Desc = d, Min = min, Max = max, Step = step, Default = store[key], Callback = function(v) store[key] = v if cb then cb(v) end end })
+		UI.setters[#UI.setters + 1] = function() o:Set(store[key], true) end
+	end
+	function t:choice(text, key, opts, cb, d, store)
+		store = store or S
+		local o = card():Dropdown({ Name = text, Desc = d, Options = opts, Default = store[key], Callback = function(v) store[key] = v if cb then cb(v) end end })
+		UI.setters[#UI.setters + 1] = function() o:Set(store[key], true) end
+	end
+	function t:button(text, fn, d) return card():Button({ Name = text, Desc = d, Callback = fn }) end
+	function t:input(text, placeholder, cb)
+		local o = card():Input({ Name = text, Placeholder = placeholder, Callback = cb })
+		return o.Box
+	end
+	function t:label(text)
+		local l = card():Label(text)
+		return function(s) l.Text = s end
+	end
+	return t
+end
+local function notify(title, text, col)
+	if not S.Notify then return end
+	NRP:Notify(title, text, 5)
+end
+
+local function HubBody() -- own 200-local budget, apart from the menu library
+----------------------------------------------------------------- game access
+local R = RS:WaitForChild("Remotes", 30)
+local function call(name, ...) -- the game's own request, same arguments its menus send
+	if name:find("Admin") then return nil end -- never touch the admin remotes
+	local r = R and R:FindFirstChild(name)
+	if not (r and r:IsA("RemoteFunction")) then return nil end
+	local ok, res = pcall(r.InvokeServer, r, ...)
+	if ok and type(res) == "table" then return res end
+	return nil
+end
+local function fire(name, ...) local r = R and R:FindFirstChild(name) if r and r:IsA("RemoteEvent") then pcall(r.FireServer, r, ...) end end
+local function ok(res) return type(res) == "table" and res.ok ~= false end
+local function mod(folder, n) local f = RS:FindFirstChild(folder) local m = f and f:FindFirstChild(n) return m and m:IsA("ModuleScript") and side(require, m) or nil end
+local function M(t, fn, ...) local f = type(t) == "table" and t[fn] if type(f) ~= "function" then return nil end return side(f, ...) end
+local GM = {}
+for _, n in ipairs({"Story", "Defs", "Raid", "BossRush", "ElemRush", "WorldBoss", "Tavern", "Ramen", "Pets", "Meta", "Guild", "TokenShop", "SkillTree", "Balance", "Crests", "Equip", "Arena"}) do GM[n] = mod("Shared", n) end
+GM.BannerUI = mod("Client", "BannerUI")
+local function now() return math.floor(workspace:GetServerTimeNow()) end
+
+-- the whole save arrives in one "Data" event; the game's own copy is read once at load
+local D = {}
+do
+	local UIm = mod("Client", "UI")
+	if UIm and getupvalues then
+		pcall(function() for _, x in pairs(getupvalues(UIm.OnData)) do if type(x) == "table" and type(rawget(x, "gems")) == "number" and type(rawget(x, "owned")) == "table" then D = x end end end)
+	end
+	local ev = R:FindFirstChild("Data")
+	if ev then conn(ev.OnClientEvent, function(p) if type(p) == "table" then D = p end end) end
+end
+local function owned() local t = {} for k in pairs(D.owned or {}) do t[#t + 1] = k end return t end
+local function char(k) return GM.Defs and GM.Defs.Chars and GM.Defs.Chars[k] end
+local function rarity(k) local c = char(k) return c and c.rarity or 0 end
+local function power() return LP:GetAttribute("Power") or 0 end
+local function nameOf(k) local c = char(k) return c and c.name or tostring(k) end
+
+----------------------------------------------------------------- session log (every spend is counted)
+local SES = {gems0 = nil, spent = 0, summons = 0, revives = 0, losses = 0, restUntil = 0, log = {}}
+local function note(t) table.insert(SES.log, 1, os.date("%H:%M ") .. t) if #SES.log > 8 then table.remove(SES.log) end end
+local function canSpend(cost) -- gem reserve + the shared cap for every auto-spender
+	if (D.gems or 0) - cost < S.GemReserve then return false end
+	if S.GemCap > 0 and SES.spent + cost > S.GemCap then return false end
+	return true
+end
+
+----------------------------------------------------------------- battle state
+local B = {mode = "infinite", st = nil, since = os.clock(), rushBosses = 0, busy = false, last = {}}
+local MODE_KEYS = {"story", "raid", "gboss", "erush", "duel", "rush", "dg", "arena", "wb", "sb", "secret"}
+local function modeOf(p)
+	if type(p) ~= "table" then return "infinite" end
+	for _, k in ipairs(MODE_KEYS) do if p[k] then return k end end
+	return "infinite"
+end
+local LEAVE = {rushend = "BossRush", raidend = "Raid", erushend = "Elem", arenaend = "Arena", dgend = "Dungeon"}
+----------------------------------------------------------------- gamemode loadouts (team + pet + gear per mode)
+local LOAD_MODES = {"raid", "story", "arena", "dungeon", "erush", "rush", "wb", "gboss", "secret", "infinite"}
+local function captureLoadout()
+	local gear = {}
+	for k, slots in pairs(type(D.equip) == "table" and D.equip or {}) do if type(slots) == "table" then gear[k] = table.clone(slots) end end
+	return {team = table.clone(D.team or {}), pet = D.petId, gear = gear}
+end
+local function applyLoadout(mode)
+	local lo = type(S.Loadouts) == "table" and S.Loadouts[mode]
+	if type(lo) ~= "table" then return false end
+	local refused = 0
+	if type(lo.team) == "table" and #lo.team > 0 then
+		local same = #lo.team == #(D.team or {})
+		if same then for i, k in ipairs(lo.team) do if D.team[i] ~= k then same = false break end end end
+				if not same then
+			fire("SetTeam", table.clone(lo.team))
+			task.wait(0.6)
+			local got = #(D.team or {}) == #lo.team
+			if got then for i, k in ipairs(lo.team) do if D.team[i] ~= k then got = false break end end end
+			if not got then refused += 1 end
+		end
+	end
+		if type(lo.pet) == "string" and lo.pet ~= D.petId then
+		if not ok(call("Pet", "equip", lo.pet)) then refused += 1 end
+		task.wait(0.4)
+	end
+		if type(lo.gear) == "table" then
+		local want = {}
+		for k, slots in pairs(lo.gear) do
+			want[k] = {}
+			for slot, id in pairs(slots) do
+				if type(id) == "string" and id ~= "" then
+					want[k][slot] = id
+					if type(D.equip) ~= "table" or type(D.equip[k]) ~= "table" or D.equip[k][slot] ~= id then
+						if not ok(call("Gear", "equip", k, slot, id)) then refused += 1 end
+						task.wait(0.25)
+					end
+				end
+			end
+		end
+		for k, slots in pairs(type(D.equip) == "table" and D.equip or {}) do
+			for slot, id in pairs(slots) do
+				if type(id) == "string" and id ~= "" and not (want[k] and want[k][slot]) then
+					if not ok(call("Gear", "unequip", k, slot)) then refused += 1 end
+					task.wait(0.25)
+				end
+			end
+		end
+	end
+	note("Loadout: " .. mode)
+	return true, refused
+end
+local handlers = {}
+do
+	local ev = R:FindFirstChild("Battle")
+	if ev then conn(ev.OnClientEvent, function(k, p)
+		if k == "state" then
+						local m = modeOf(p)
+			local wasMode = B.mode
+			if m ~= B.mode then B.since = os.clock() if m == "rush" then B.rushBosses = 0 end end
+			B.mode, B.st = m, p
+			if m ~= wasMode and S.AutoLoadout then task.spawn(function() pcall(applyLoadout, m) end) end
+		elseif LEAVE[k] then
+			local r = LEAVE[k] == "BossRush" and "Rush" or LEAVE[k]
+			task.delay(2.5, function() call(r, "leave") end) -- skip the result screen
+		end
+		local h = handlers[k]
+		if h then task.spawn(pcall, h, p) end
+	end) end
+end
+local function idle() return B.mode == "infinite" and not B.busy end
+
+----------------------------------------------------------------- game settings the hub can switch (same as the game's settings menu)
+local function opt(key, val) fire("Setting", "opt", {key, val}) if type(D.opts) == "table" then D.opts[key] = val end end
+local function speedOptions()
+	local mx = tonumber(M(GM.Defs, "MaxSpeed", D)) or 1
+	local t = {"Fastest unlocked"} for i = 1, math.max(1, math.floor(mx)) do t[#t + 1] = i .. "x" end
+	return t
+end
+local function applySpeed()
+	local mx = tonumber(M(GM.Defs, "MaxSpeed", D)) or 1
+	local want = S.SpeedPick == "Fastest unlocked" and mx or (tonumber(S.SpeedPick:match("%d+")) or 1)
+	want = math.clamp(want, 1, mx) -- never above what the account has unlocked
+	if D.speed ~= want then fire("Setting", "speed", want) end
+end
+
+----------------------------------------------------------------- mode queue
+local Q = {} -- name -> {ready = fn, start = fn}
+local qNext = {} -- name -> earliest retry time after a refusal
+local function refuse(n, secs) qNext[n] = os.clock() + (secs or 60) end
+local function storyDiffOptions() local t = {"Auto"} for _, d in ipairs(GM.Story and GM.Story.Diffs or {}) do t[#t + 1] = d.name end return t end
+local function diffIndex(name, list) for i, d in ipairs(list or {}) do if d.name == name then return i end end return 1 end
+
+Q.Story = {
+	on = function() return S.Story ~= "Off" end,
+	ready = function()
+		if os.clock() < SES.restUntil then return false end
+		return true
+	end,
+	start = function()
+		local St = GM.Story
+		if not St then return false end
+		local di, stage
+		if S.Story == "Progress" then
+			if S.StoryDiff == "Auto" then di, stage = M(St, "Continue", D)
+			else di = diffIndex(S.StoryDiff, St.Diffs) stage = M(St, "Next", M(St, "Prog", D, di)) end
+		else
+			di = S.StoryDiff == "Auto" and 1 or diffIndex(S.StoryDiff, St.Diffs)
+			stage = S.StoryStage
+		end
+		di, stage = tonumber(di) or 1, tonumber(stage) or 1
+		local rec = tonumber(M(St, "RecPower", stage, di)) or 0
+		if rec > 0 and power() < rec * S.PowerGate / 100 then refuse("Story", 120) B.last.Story = "power gate: need " .. math.floor(rec * S.PowerGate / 100) return false end
+		local auto = S.Story == "Repeat" and "repeat" or true
+		if D.storyAuto ~= auto then fire("Setting", "storyAuto", auto) D.storyAuto = auto end
+		local id = St.Diffs and St.Diffs[di] and St.Diffs[di].id or di
+		local res = call("Story", "start", stage, id)
+		B.last.Story = (ok(res) and "started " or "refused ") .. "stage " .. stage .. ((res and res.msg) and (" · " .. tostring(res.msg)) or "")
+		return ok(res)
+	end,
+}
+Q.Raid = {
+	on = function() return S.Raid end,
+	ready = function() return true end,
+	start = function()
+		local Rd = GM.Raid
+		if not Rd then return false end
+				local boss = S.RaidBoss
+		local di = diffIndex(S.RaidDiff, Rd.Diffs)
+		local rec = Rd.Diffs and Rd.Diffs[di] and Rd.Diffs[di].rec or 0
+		if S.RaidAutoBoss and type(Rd.List) == "table" and type(Rd.Rec) == "function" then
+			local best, bestRec = nil, -1
+			local weakest, weakestRec = nil, math.huge
+			for _, key in ipairs(Rd.List) do
+				local r = tonumber(M(Rd, "Rec", key, di)) or 0
+				if r > bestRec and r <= power() then best, bestRec = key, r end
+				if r < weakestRec then weakest, weakestRec = key, r end
+			end
+			if best then boss = best elseif weakest then boss = weakest end
+		end
+		if boss == "First unlocked" or not (Rd.Bosses and Rd.Bosses[boss]) then boss = Rd.List and Rd.List[1] or Rd.BossKey end
+		if rec > 0 and power() < rec * S.PowerGate / 100 then refuse("Raid", 300) B.last.Raid = "power gate" return false end
+		local res = call("Raid", "create", di, boss)
+		if ok(res) then task.wait(0.5) res = call("Raid", "start") end
+		B.last.Raid = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+		return ok(res)
+	end,
+}
+Q.BossRush = {
+	on = function() return S.Rush end,
+	ready = function() return (tonumber(M(GM.BossRush, "RestLeft", D.rushClearAt, now())) or 0) <= 0 end,
+	start = function()
+		local list = GM.BossRush and GM.BossRush.Rushes or {}
+		local id = list[1] and list[1].id
+		for _, r in ipairs(list) do if r.name == S.RushPick or r.id == S.RushPick then id = r.id end end
+		if not id then return false end
+		local res = call("Rush", "start", id)
+		B.last.BossRush = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+		return ok(res)
+	end,
+}
+Q.ElemRush = {
+	on = function() return S.Elem end,
+	ready = function() return true end,
+	start = function()
+		local E = GM.ElemRush
+		if not E then return false end
+		local key
+		for k, b in pairs(E.Bosses or {}) do
+			local bk = type(b) == "table" and (b.key or b.id) or k
+			if S.ElemBoss == "Any" or S.ElemBoss == (type(b) == "table" and b.name) or S.ElemBoss == bk then key = key or bk end
+		end
+		if not key then return false end
+		local res = call("Elem", "start", key)
+		B.last.ElemRush = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+		return ok(res)
+	end,
+}
+Q.WorldBoss = {
+	on = function() return S.WB end,
+	ready = function() return M(GM.WorldBoss, "Up", now()) == true end,
+	start = function()
+		local res = call("WorldBoss", "fight")
+		B.last.WorldBoss = ok(res) and "joined" or ("refused · " .. tostring(res and res.msg or "?"))
+		return ok(res)
+	end,
+}
+Q.GuildBoss = {
+	on = function() return S.GBoss end,
+	ready = function() return type(D.guild) == "string" and D.guild ~= "" end,
+	start = function()
+		local res = call("Guild", "bossstart")
+		B.last.GuildBoss = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+		return ok(res)
+	end,
+}
+Q.Arena = {
+	on = function() return S.Arena end,
+	ready = function() return true end,
+	start = function()
+		local res = call("Arena", "find")
+				if not (ok(res) and type(res.list) == "table") then B.last.Arena = tostring(res and res.msg or "no fights left") return false end
+		if (tonumber(res.left) or 1) <= 0 then B.last.Arena = "no fights left" return false end
+		local best, bp
+		for _, o in ipairs(res.list) do
+			local p = tonumber(o.power) or math.huge
+			if p <= power() * S.ArenaMax / 100 and (not bp or p < bp) then best, bp = o, p end
+		end
+		if not best then B.last.Arena = "every opponent is too strong" return false end
+		local r2 = call("Arena", "fight", best.userId)
+		B.last.Arena = ok(r2) and ("fighting " .. tostring(best.name or best.userId)) or ("refused · " .. tostring(r2 and r2.msg or "?"))
+		return ok(r2)
+	end,
+}
+Q.Dungeon = {
+	on = function() return S.Dungeon end,
+	ready = function() return true end,
+	start = function()
+		local res = call("Dungeon", "solo", S.DungeonDiff)
+		if ok(res) then task.wait(0.5) res = call("Dungeon", "begin", nil) end
+		B.last.Dungeon = ok(res) and "started" or ("refused · " .. tostring(res and res.msg or "?"))
+		return ok(res)
+	end,
+}
+local function order() local t = {} for n in (S.Order .. ","):gmatch("%s*([^,]-)%s*,") do if Q[n] then t[#t + 1] = n end end return t end
+loop(3, function()
+	if not S.Queue or not idle() or not D.owned then return end
+	if os.clock() - B.since < 4 then return end -- let the result screen settle first
+	for _, n in ipairs(order()) do
+		local q = Q[n]
+		if q.on() and os.clock() >= (qNext[n] or 0) and q.ready() then
+			B.busy = true
+			local started = false
+			pcall(function() started = q.start() end)
+			B.busy = false
+			if started then note(n .. " started") B.since = os.clock() refuse(n, 20) return end
+			refuse(n, n == "WorldBoss" and 30 or 180) -- refused: try the next mode, come back later
+		end
+	end
+end)
+
+-- results and choices inside modes
+handlers.rushwin = function() -- a boss down: keep going or bank the pile
+	B.rushBosses = B.rushBosses + 1
+		task.wait(1.2)
+	if not H.alive or H.paused or not S.Rush then return end
+	if S.RushBank > 0 and B.rushBosses >= S.RushBank then call("Rush", "quit") note("Boss rush banked after " .. B.rushBosses)
+	else call("Rush", "continue") end
+end
+handlers.storyend = function(p)
+	local won = type(p) == "table" and (p.win or p.won or p.ok or p.cleared)
+	if won then SES.losses = 0 return end
+	SES.losses = SES.losses + 1
+	if S.RestAfter > 0 and SES.losses >= S.RestAfter then
+		SES.restUntil = os.clock() + S.RestMins * 60 SES.losses = 0
+		note("Resting " .. S.RestMins .. " min after " .. S.RestAfter .. " losses")
+		return
+	end
+		if S.Retry and S.Story ~= "Off" then
+		task.wait(2)
+		if not H.alive or H.paused or not S.Retry or S.Story == "Off" then return end
+		call("Story", "retry")
+	end
+end
+handlers.defeat = handlers.storyend
+handlers.dgchoice = function(p) -- floor reward: take the highest tier
+	if not S.Dungeon or type(p) ~= "table" or type(p.options) ~= "table" then return end
+	local bi, bt = 1, -1
+	for i, o in ipairs(p.options) do local t = tonumber(o.tier) or 0 if t > bt then bi, bt = i, t end end
+			task.wait(0.8) if not H.alive or H.paused or not S.Dungeon then return end call("Dungeon", "pick", bi)
+end
+handlers.gbossend = function() if S.GBoss then task.wait(2) if not H.alive or H.paused or not S.GBoss then return end call("Guild", "bossclaim") end end
+handlers.rvoffer = function() -- revive tokens: reserve + per-session limit
+	if not S.Revive then return end
+		if (D.reviveTokens or 0) <= S.ReviveKeep or SES.revives >= S.ReviveMax then return end
+	task.wait(0.6)
+	if not H.alive or H.paused or not S.Revive then return end
+	if (D.reviveTokens or 0) <= S.ReviveKeep or SES.revives >= S.ReviveMax then return end
+	if ok(call("Revive", "token")) then SES.revives = SES.revives + 1 note("Used a revive token") end
+end
+handlers.gearready = function(p) if S.GearAb and type(p) == "table" and p.on then fire("GearAbility", p.id, p.item) end end
+handlers.secret = function() -- a secret boss shows up
+	if not S.SecretFight then return end
+	if S.SecretPower then
+		local rec = GM.Raid and GM.Raid.Secret and tonumber(GM.Raid.Secret.rec) or 0
+		if rec > 0 and power() < rec then note("Secret boss skipped: power too low") return end
+	end
+			task.wait(1) if not H.alive or H.paused or not S.SecretFight then return end if ok(call("Secret", "fight")) then note("Fighting the secret boss") end
+end
+
+----------------------------------------------------------------- summoning (gems only: paid summons are never touched)
+local function bannerOptions()
+	local t = {"Standard"}
+	local t0 = now()
+	for _, b in ipairs(GM.Defs and GM.Defs.Banners or {}) do if M(GM.Defs, "BannerLive", b, t0) then t[#t + 1] = b.name end end
+	return t
+end
+local function tierOptions() local t = {"Normal"} for _, v in ipairs(GM.Defs and GM.Defs.SummonTiers or {}) do if v.cost then t[#t + 1] = v.name end end return t end
+local function wantList() local t = {} for w in (S.Want .. ","):gmatch("%s*([^,]-)%s*,") do if w ~= "" then t[#t + 1] = w:lower() end end return t end
+local function wantDone()
+	local w = wantList()
+	if #w == 0 then return false end
+	for _, n in ipairs(w) do
+		local have = false
+		for k in pairs(D.owned or {}) do if k:lower() == n or nameOf(k):lower() == n then have = true end end
+		if not have then return false end
+	end
+	return true
+end
+local function rollArgs()
+	local bannerId, tier
+	for _, b in ipairs(GM.Defs and GM.Defs.Banners or {}) do if b.name == S.Banner then bannerId = b.id end end
+	for _, v in ipairs(GM.Defs and GM.Defs.SummonTiers or {}) do if v.name == S.Tier then tier = v end end
+	local featured = not bannerId and M(GM.BannerUI, "FeaturedNow") or nil
+	return bannerId, featured, tier
+end
+loop(2.5, function()
+	if not D.owned then return end
+	if S.FreeSummon and (tonumber(M(GM.Defs, "FreeLeft", D, now())) or 1) <= 0 then
+		local bannerId, featured = rollArgs()
+		if ok(call("Roll", 10, bannerId, "free", featured, nil)) then note("Free summon used") end
+	end
+	if not S.Summon then return end
+	if S.SummonMax > 0 and SES.summons >= S.SummonMax then return end
+	if wantDone() then return end
+	local bannerId, featured, tier = rollArgs()
+	local n = S.Batch
+	local cost = tonumber(M(GM.Defs, "SummonCost", D, n, nil, tier)) or math.huge
+	if not canSpend(cost) then return end
+	local before = {} for k in pairs(D.owned or {}) do before[k] = true end
+	local res = call("Roll", n, bannerId, nil, featured, tier and tier.id or nil)
+	if not ok(res) then return end
+	SES.spent, SES.summons = SES.spent + cost, SES.summons + n
+	task.wait(1)
+	for k in pairs(D.owned or {}) do
+		if not before[k] then
+			note("New: " .. nameOf(k))
+			if S.StopMythic and rarity(k) >= 4 then S.Summon = false save() note("Stopped: new mythic " .. nameOf(k)) end
+		end
+	end
+end)
+
+----------------------------------------------------------------- heroes
+local function heroPower(k)
+	local lv = tonumber(D.lv and D.lv[k]) or 1
+	local evo = D.evo and D.evo[k] == true
+	local atk, hp = M(GM.Defs, "Stats", k, lv, evo)
+	local p = (tonumber(atk) or 0) * 8 + (tonumber(hp) or 0) * 0.4
+	if S.TeamMode:find("Team up") and GM.Meta then
+		local all = M(GM.Meta, "TeamBonusOf", D)
+		local mine = type(all) == "table" and all[k]
+		if type(mine) == "table" then
+			local n = 0
+			for _ in pairs(mine) do n += 1 end
+			p = p * (1 + math.min(n, 4) * 0.05)
+		end
+	end
+	return p
+end
+local function roleOf(k) return tostring(M(GM.Defs, "Role", k) or "balanced") end
+local function bestTeam()
+	local list = {}
+	local cap = 0
+	for _, k in ipairs(owned()) do
+		local lv = tonumber(D.lv and D.lv[k]) or 1
+		cap = math.max(cap, lv)
+		list[#list + 1] = {k = k, p = heroPower(k), role = roleOf(k), lv = lv}
+	end
+	-- new pulls only join once they're levelled enough (0 = straight away); "top rarity first" skips this on purpose
+	if S.SwapLevel > 0 and not S.RarityFirst then
+		local keep = {}
+		for _, e in ipairs(list) do if e.lv >= cap * S.SwapLevel / 100 or table.find(D.team or {}, e.k) then keep[#keep + 1] = e end end
+		list = keep
+	end
+	if S.RarityFirst then
+		-- the game's own rarity rank (stars: Rare 3 ... Mythic, Secret 8, Divine 9), level only breaks ties
+		for _, e in ipairs(list) do local r = M(GM.Defs, "RarityOf", e.k) e.rank = type(r) == "table" and tonumber(r.stars) or rarity(e.k) end
+		table.sort(list, function(a, b) if a.rank ~= b.rank then return a.rank > b.rank end return a.p > b.p end)
+	else
+		table.sort(list, function(a, b) return a.p > b.p end)
+	end
+	local team = {}
+	local function take(pred, n) for _, e in ipairs(list) do if #team < 4 and n > 0 and not table.find(team, e.k) and pred(e) then team[#team + 1] = e.k n -= 1 end end end
+	if S.TeamMode:find("Meta") then
+		take(function(e) return e.role == "tank" or e.role == "balanced" end, 2)
+		take(function(e) return e.role == "healer" or e.role == "support" end, 1)
+		take(function(e) return e.role == "dps" end, 1)
+	elseif S.TeamMode:find("Classic") then -- 1 tank, 2 fighters, 1 healer (the game's roles: tank / balanced = fighter / healer)
+		take(function(e) return e.role == "tank" end, 1)
+		take(function(e) return e.role == "balanced" end, 2)
+		take(function(e) return e.role == "healer" end, 1)
+	end
+	take(function() return true end, 4)
+	return team
+end
+local function sameTeam(a, b) if #a ~= #b then return false end for _, k in ipairs(a) do if not table.find(b, k) then return false end end return true end
+loop(20, function()
+	if not (S.BestTeam and D.owned) or not idle() then return end
+	local t = bestTeam()
+	if #t > 0 and not sameTeam(t, D.team or {}) then
+		fire("SetTeam", t)
+		note("Team: " .. table.concat((function() local n = {} for _, k in ipairs(t) do n[#n + 1] = nameOf(k) end return n end)(), ", "))
+	end
+end)
+-- Secret / Divine (and optionally Limited Mythic) heroes kept as items: the inventory's own USE button sends Level "secret", hero.
+-- A used copy can't be traded any more, so it's opt-in, and "new heroes only" never spends one on a grade.
+local SECRET = {stacks = nil, next = 0}
+loop(6, function()
+	if not (S.UseSecret and D.owned and GM.Pets and GM.Defs) or not idle() or os.clock() < SECRET.next then return end
+	if not SECRET.stacks then
+		SECRET.stacks = {}
+		for _, k in ipairs(GM.Defs.CharKeys or {}) do
+			local st = M(GM.Pets, "SecretStack", k)
+			if type(st) == "table" and st.key then SECRET.stacks[#SECRET.stacks + 1] = {k = k, key = st.key, limited = false} end
+			local lim = GM.Pets.LimitedStacks and GM.Pets.LimitedStacks[k]
+			if type(lim) == "table" and lim.key then SECRET.stacks[#SECRET.stacks + 1] = {k = k, key = lim.key, limited = true} end
+		end
+	end
+	local maxStars = tonumber(GM.Defs.MaxStars) or 99
+	for _, e in ipairs(SECRET.stacks) do
+		if not e.limited or S.SecretLimited then
+			local n = tonumber(M(GM.Pets, "Eggs", D, e.key)) or 0
+			local grade = D.owned[e.k]
+			local maxed = grade ~= nil and (tonumber(grade) or 0) >= maxStars
+			if n >= 1 and not maxed and (grade == nil or S.SecretMode ~= "New heroes only") then
+				SECRET.next = os.clock() + 3
+				local res = call("Level", "secret", e.k)
+				if ok(res) then note((grade == nil and "Got " or "+1 grade: ") .. nameOf(e.k)) notify("Hero redeemed", nameOf(e.k), C.clay)
+				else note("Redeem refused: " .. nameOf(e.k) .. " (" .. tostring(res and res.msg or "no reply") .. ")") SECRET.next = os.clock() + 60 end
+				return
+			end
+		end
+	end
+end)
+local function levelTargets()
+	if S.LevelWho == "Team" then return table.clone(D.team or {}) end
+	return owned()
+end
+loop(4, function()
+	if not D.owned then return end
+	-- awaken / medals / dupes
+	for _, k in ipairs(levelTargets()) do
+		if S.Awaken and M(GM.Defs, "CanAwaken", D, k) == true then
+			local req = M(GM.Defs, "AwakenReq", k)
+			local gems = type(req) == "table" and tonumber(req.gems) or 0
+			if canSpend(gems) and ok(call("Evolve", k)) then SES.spent += gems note("Awakened " .. nameOf(k)) task.wait(1) end
+		end
+		if S.Medals and not (D.evo and D.evo[k]) then
+			local req = M(GM.Defs, "AwakenReq", k)
+			if type(req) == "table" and req.medal and (D.medals and D.medals[k] or 0) < req.medal then
+				local cost = tonumber(M(GM.Defs, "MedalCraftCost", k)) or math.huge
+				if (D.ore or 0) - cost >= S.OreKeep and ok(call("Evolve", k, "craftmedal")) then note("Crafted a medal for " .. nameOf(k)) task.wait(0.6) end
+			end
+		end
+	end
+	if S.Dupes then for k, n in pairs(D.dupes or {}) do if (tonumber(n) or 0) > 0 and ok(call("Level", "dupe", k)) then note("Applied a duplicate to " .. nameOf(k)) task.wait(0.6) end end end
+	-- xp scrolls
+	if not S.AutoLevel then return end
+	local list = levelTargets()
+	table.sort(list, function(a, b)
+		local la, lb = tonumber(D.lv and D.lv[a]) or 1, tonumber(D.lv and D.lv[b]) or 1
+		if S.LevelOrder == "Lowest first" then return la < lb end
+		return la > lb
+	end)
+	for _, k in ipairs(list) do
+		local lv, cap = M(GM.Defs, "LevelOf", D, k)
+		lv, cap = tonumber(lv) or 1, tonumber(cap) or 60
+		local goal = S.TargetLevel > 0 and math.min(S.TargetLevel, cap) or cap
+		if lv < goal then
+			for _, sid in ipairs({"s", "m", "l"}) do
+				local have = tonumber(D.scrolls and D.scrolls[sid]) or 0
+				if have > S.ScrollKeep then
+					if ok(call("Level", "scroll", k, sid, 1)) then return end -- one scroll per tick: levels re-read before the next
+				end
+			end
+		end
+	end
+end)
+loop(15, function() -- bond focus + skill points
+	if not D.owned then return end
+	if S.Bond then
+		local low, lk
+		for _, k in ipairs(D.team or {}) do local b = tonumber(D.bond and D.bond[k]) or 0 if not low or b < low then low, lk = b, k end end
+		if lk and D.bondFocus ~= lk then call("Bond", "focus", lk) D.bondFocus = lk end
+	end
+	if S.Skill and GM.SkillTree then
+		for _, k in ipairs(D.team or {}) do
+			if (tonumber(M(GM.SkillTree, "Free", D, k)) or 0) > 0 then
+				local tree = M(GM.SkillTree, "TreeOf", k)
+				if type(tree) == "table" then
+					local mine = type(D.skill) == "table" and D.skill[k] or {}
+					local order = {}
+					for b = 1, #tree do order[#order + 1] = b end
+					if S.SkillPath == "Balanced" then table.sort(order, function(a, b2) return (tonumber(mine[a]) or 0) < (tonumber(mine[b2]) or 0) end) end
+					for _, b in ipairs(order) do
+						local cur = tonumber(type(mine) == "table" and mine[b]) or 0
+						local nodes = tree[b] and tree[b].nodes or {}
+						if cur < #nodes and ok(call("Skill", "spend", k, b, {b = b, i = math.min(cur + 1, #nodes)})) then note("Skill point: " .. nameOf(k)) break end
+					end
+				end
+			end
+		end
+	end
+end)
+
+----------------------------------------------------------------- gear + crests
+-- stat weights per hero role (Balance.Roles: tank / balanced (fighter) / dps / healer / support)
+local ROLE_W = {
+	tank = {hp = 1, dr = 1, dodge = 0.7, ls = 0.5, heal = 0.3, atk = 0.2},
+	healer = {heal = 1.2, hp = 0.6, en = 0.6, dr = 0.4, spd = 0.3, atk = 0.2},
+	support = {en = 1, heal = 0.6, spd = 0.6, hp = 0.5, dr = 0.5, sp = 0.4, atk = 0.2},
+	dps = {atk = 1, crit = 0.9, critDmg = 0.9, spd = 0.8, sp = 0.7, ls = 0.3, hp = 0.2},
+	balanced = {atk = 0.8, hp = 0.6, crit = 0.6, critDmg = 0.6, spd = 0.5, ls = 0.5, dr = 0.4, sp = 0.4},
+}
+-- a piece's worth for a role: each stat as a share of its top roll, times the role's weight (rarity and level are already in the values)
+local function gearScore(vals, role)
+	local W = ROLE_W[role] or ROLE_W.balanced
+	local stats = GM.Equip and GM.Equip.Stats or {}
+	local sc = 0
+	for st, v in pairs(type(vals) == "table" and vals or {}) do
+		local hi = type(stats[st]) == "table" and tonumber(stats[st].hi) or 1
+		sc += (W[st] or 0.1) * (tonumber(v) or 0) / math.max(hi, 1e-6)
+	end
+	return sc
+end
+local function gearList()
+	local t = {}
+	for id, g in pairs(D.gear or {}) do if type(g) == "table" then t[#t + 1] = {id = id, g = g, r = tonumber(g.r) or 1, l = tonumber(g.l) or 0, worn = M(GM.Meta, "Wearer", D, id)} end end
+	return t
+end
+local reforgeStop, reforgeWait, reforgeWas = {}, {}, false
+loop(8, function()
+	if not D.owned then return end
+	if S.EquipGear and idle() then -- best two pieces on the four fielded heroes only
+		local free = {}
+		for _, e in ipairs(gearList()) do if not e.worn or table.find(D.team or {}, e.worn) then free[#free + 1] = e end end
+		table.sort(free, function(a, b) if a.r ~= b.r then return a.r > b.r end return a.l > b.l end)
+		-- each piece's real stat values (the game's Equip.Value), read once per pass
+		if S.GearByRole then for _, e in ipairs(free) do e.v = M(GM.Equip, "Value", e.g) or {} end end
+		local used, slots = {}, (GM.Meta and GM.Meta.GearSlots or 2)
+		if S.GearByRole then
+			-- plan the whole team first (fielded order), pieces worn by teammates may move
+			local want = {}
+			for _, k in ipairs(D.team or {}) do
+				local role, set, kinds = roleOf(k), {}, {}
+				for _ = 1, slots do
+					local pick, best
+					for _, e in ipairs(free) do
+						-- the same item never stacks on one fighter (server refuses it)
+						if not used[e.id] and not kinds[e.g.t] then
+							local sc = gearScore(e.v, role)
+							if not best or sc > best then pick, best = e, sc end
+						end
+					end
+					if pick then used[pick.id] = true set[pick.id] = true kinds[pick.g.t] = true end
+				end
+				want[k] = set
+			end
+			for _, k in ipairs(D.team or {}) do
+				local cur, taken = D.equip and D.equip[k] or {}, {}
+				for id in pairs(want[k]) do
+					if not table.find(cur, id) then
+						-- a slot holding a piece this hero no longer wants
+						local slot
+						for s = 1, slots do if not taken[s] and (not cur[s] or not want[k][cur[s]]) then slot = s break end end
+						if slot then
+							taken[slot] = true
+							-- take it off its current teammate first
+							for _, h in ipairs(D.team or {}) do
+								local hc = D.equip and D.equip[h] or {}
+								for s = 1, slots do if h ~= k and hc[s] == id then call("Gear", "unequip", h, s) task.wait(0.4) end end
+							end
+							call("Gear", "equip", k, slot, id) task.wait(0.4)
+						end
+					end
+				end
+			end
+		else
+			for _, k in ipairs(D.team or {}) do
+				local cur, kinds = D.equip and D.equip[k] or {}, {}
+				for slot = 1, slots do
+					local pick
+					for _, e in ipairs(free) do
+						if not used[e.id] and not kinds[e.g.t] and (not e.worn or e.worn == k) then pick = e break end
+					end
+					if pick then
+						used[pick.id] = true kinds[pick.g.t] = true
+						if cur[slot] ~= pick.id then call("Gear", "equip", k, slot, pick.id) task.wait(0.4) end
+					end
+				end
+			end
+		end
+	end
+	if S.UpgradeGear then
+		for _, e in ipairs(gearList()) do
+			if e.worn and e.r >= S.UpgradeMin and e.l < (GM.Meta and GM.Meta.GearMaxLevel or 5) then
+				local cost = tonumber(M(GM.Meta, "UpgradeCost", e.g)) or math.huge
+				if (D.ore or 0) - cost >= S.OreKeep and ok(call("Gear", "upgrade", e.id)) then note("Upgraded gear") return end
+			end
+		end
+	end
+			if S.Reforge ~= reforgeWas then
+		reforgeWas = S.Reforge
+		reforgeStop, reforgeWait = {}, {}
+	end
+	if S.Reforge then
+		for _, e in ipairs(gearList()) do
+			if e.worn and reforgeStop[e.id] ~= S.ReforgeTier and os.clock() >= (reforgeWait[e.id] or 0) then
+				local price = M(GM.Meta, "ReforgeCostOf", e.g)
+				local cost = tonumber(type(price) == "table" and price.ore) or 0
+				if (D.ore or 0) - cost >= S.OreKeep then
+					local r = call("Gear", "autoreforge", {e.id, S.ReforgeTier})
+					if ok(r) then
+						note("Reforging gear")
+						local extra = type(r) == "table" and r.extra
+						if type(extra) == "table" then
+							if extra.hit then
+								reforgeStop[e.id] = S.ReforgeTier -- reached the target: this piece is done
+							elseif extra.out then
+								reforgeWait[e.id] = os.clock() + 120 -- temporary (e.g. out of ore): try again later
+							end
+						end
+						return
+					end
+				end
+			end
+		end
+	end
+	if S.Salvage then -- spare gear only: never worn, never above the rarity you set
+		local ids = {}
+		for _, e in ipairs(gearList()) do if not e.worn and e.r <= S.SalvageMax and e.l == 0 and not (e.g.lk or e.g.k) then ids[#ids + 1] = e.id end end
+		if #ids > 0 and ok(call("Gear", "salvagemany", ids)) then note("Salvaged " .. #ids .. " gear") end
+	end
+		if S.Crests and (D.crestTokens or 0) > S.CrestKeep then
+		local heroes = D.team or {}
+		if #S.CrestHeroes > 0 then
+			heroes = {}
+			for w in (S.CrestHeroes .. ","):gmatch("%s*([^,]-)%s*,") do if w ~= "" then heroes[#heroes + 1] = w end end
+		end
+		for _, k in ipairs(heroes) do
+			local c = type(D.crests) == "table" and D.crests[k]
+			local def = type(c) == "string" and GM.Crests and GM.Crests.Defs and GM.Crests.Defs[c]
+			local r = type(def) == "table" and tonumber(def.r) or 0
+			if r < S.CrestRarity then if ok(call("Crest", "roll", k)) then note("Rolling crests: " .. nameOf(k)) return end end
+		end
+	end
+end)
+
+----------------------------------------------------------------- auto equip a waiting crest (the game's own prompt: crestPending + Crest "replace")
+local crestKeepAt = 0
+local function pressCrestButton(which)
+	local pg = LP:FindFirstChild("PlayerGui")
+	local btn = pg and pg:FindFirstChild(which, true)
+	if not (btn and btn.Visible) then return false end
+	if getconnections then
+		for _, sig in ipairs({btn.Activated, btn.MouseButton1Click}) do
+			local ok, conns = pcall(getconnections, sig)
+			if ok and type(conns) == "table" then
+				for _, c in ipairs(conns) do
+					if type(c.Fire) == "function" then
+						task.spawn(function() pcall(function() c:Fire() end) end) -- its own thread: the game's handler yields on a remote call
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+loop(2, function()
+	if not S.CrestAutoEquip then return end
+	local pend = type(D.crestPending) == "table" and D.crestPending
+	if not (pend and pend.k and pend.c) then return end
+	local newDef = GM.Crests and GM.Crests.Defs and GM.Crests.Defs[pend.c]
+	if not newDef then return end
+	local cur = M(GM.Crests, "Of", D, pend.k)
+	local curDef = type(cur) == "string" and GM.Crests.Defs[cur]
+	local newR = tonumber(newDef.r) or 0
+	local oldR = type(curDef) == "table" and tonumber(curDef.r) or 0
+			local rname = GM.Crests and GM.Crests.Rarities and GM.Crests.Rarities[newR] and GM.Crests.Rarities[newR].name or tostring(newR)
+	if newR >= S.CrestEquipMin and newR >= oldR then
+		-- press the game's own EQUIP NEW button so its window closes; the button sends the request itself
+		if pressCrestButton("EquipNew") or call("Crest", "replace") ~= nil then
+			note("Equipped " .. tostring(rname) .. " " .. tostring(newDef.name or pend.c) .. " on " .. nameOf(pend.k))
+		end
+	elseif os.clock() >= crestKeepAt then
+		crestKeepAt = os.clock() + 10
+		if pressCrestButton("KeepOld") or call("Crest", "keep") ~= nil then
+			note("Kept the old crest, " .. tostring(rname) .. " was not good enough")
+		end
+	end
+end)
+
+----------------------------------------------------------------- pets
+loop(6, function()
+	if not D.owned then return end
+	if S.Hatch and (D.petEggs or 0) > S.EggKeep then
+		local n = math.min(S.HatchBatch, (D.petEggs or 0) - S.EggKeep)
+		if n > 0 and ok(call("Pet", "hatch", n)) then note("Hatched " .. n .. " egg" .. (n > 1 and "s" or "")) task.wait(1) end
+	end
+	if S.Beast and (D.beastEggs or 0) > 0 then if ok(call("Pet", "beast", 1)) then note("Hatched a beast egg") task.wait(1) end end
+	local bag = type(D.petBag) == "table" and D.petBag or {}
+		if S.EquipPet and next(bag) ~= nil then
+		local list = {}
+		for id, p in pairs(bag) do list[#list + 1] = {id = id, key = type(p) == "table" and (p.k or p.key) or nil} end
+		local best = M(GM.Pets, "Best", list)
+		if best and D.petId ~= best then call("Pet", "equip", best) note("Equipped the best pet") end
+	end
+		if S.Fuse then -- feed spare copies into its best copy (shiny copies kept), all by pet id
+		local ids = {}
+		for id in pairs(bag) do ids[#ids + 1] = id end
+		table.sort(ids, function(a, b) return (tonumber(type(bag[a]) == "table" and bag[a].st) or 0) > (tonumber(type(bag[b]) == "table" and bag[b].st) or 0) end)
+		for _, i in ipairs(ids) do
+						local fod = M(GM.Pets, "Fodder", D, i)
+			local list = type(fod) == "table" and fod or (type(fod) == "string" and {fod} or {})
+			for _, j in ipairs(list) do
+				local p = bag[j]
+				if p and not (S.KeepShiny and p.sh) and not p.lk and j ~= D.petId and ok(call("Pet", "fuse", i, j)) then note("Fused a pet") return end
+			end
+		end
+	end
+		if S.SellPets then -- keep N copies per species, never the equipped or shiny ones
+		local seen, sell = {}, {}
+		local sorted = {}
+		for id, p in pairs(bag) do if type(p) == "table" then sorted[#sorted + 1] = {id = id, p = p} end end
+		table.sort(sorted, function(a, b) return (tonumber(a.p.st) or 0) > (tonumber(b.p.st) or 0) end)
+		for _, e in ipairs(sorted) do
+			local k = e.p.k or e.p.key
+			seen[k] = (seen[k] or 0) + 1
+			if seen[k] > S.KeepPets and not (S.KeepShiny and e.p.sh) and not e.p.lk and e.id ~= D.petId then sell[#sell + 1] = e.id end
+		end
+		if #sell > 0 and ok(call("Pet", "sellmany", sell)) then note("Sold " .. #sell .. " spare pets") end
+	end
+end)
+
+----------------------------------------------------------------- ramen
+local function mealOptions() local t = {} for _, m in ipairs(GM.Ramen and GM.Ramen.Meals or {}) do t[#t + 1] = m.name end if #t == 0 then t[1] = "(none yet)" end return t end
+local function mealId() for _, m in ipairs(GM.Ramen and GM.Ramen.Meals or {}) do if m.name == S.Meal then return m.id end end end
+loop(10, function()
+	if not D.owned then return end
+	local id = mealId()
+	if not id then return end
+	local have = tonumber(M(GM.Ramen, "Food", D, id)) or 0
+	if S.Cook and have < S.MealKeep then
+		local n = math.min(tonumber(M(GM.Ramen, "MaxCook", D, id)) or 0, S.MealKeep - have)
+		if n > 0 and ok(call("Ramen", "cook", id, n)) then note("Cooked " .. n .. "× " .. S.Meal) end
+	end
+	if S.Eat and have > 0 and not M(GM.Ramen, "Meal", D, now()) then
+		if ok(call("Ramen", "eat", id, false)) then note("Ate " .. S.Meal) end
+	end
+end)
+
+----------------------------------------------------------------- guild + tavern
+local function inGuild() return type(D.guild) == "string" and D.guild ~= "" end
+local function csv(s) local t = {} for w in (s .. ","):gmatch("%s*([^,]-)%s*,") do if w ~= "" then t[w] = true end end return t end
+local guildDay = -1
+loop(30, function()
+	if not D.owned then return end
+	if S.JoinGuild and not inGuild() then
+		if S.GuildId ~= "" then call("Guild", "join", S.GuildId)
+		else
+			local res = call("Guild", "browse")
+			for _, g in ipairs(type(res) == "table" and (res.list or res.guilds) or {}) do
+				if g.id and (g.open ~= false) and ok(call("Guild", "join", g.id)) then note("Joined a guild") break end
+			end
+		end
+	end
+	if not inGuild() then return end
+	local today = now() // 86400
+	if S.GuildDaily and guildDay ~= today then
+		guildDay = today
+		call("Guild", "checkin")
+		if S.Donate > 0 and canSpend(S.Donate) and ok(call("Guild", "donate", S.Donate)) then SES.spent += S.Donate note("Donated " .. S.Donate .. " gems") end
+	end
+	if S.GuildClaims then
+		call("Guild", "claim")
+		for _, q in ipairs(GM.Guild and GM.Guild.Quests or {}) do call("Guild", "quest", q.id) end
+		for _, m in ipairs(GM.Guild and GM.Guild.Milestones or {}) do call("Guild", "milestone", m.id) end
+		call("Guild", "bossclaim")
+	end
+	if S.GuildShop and GM.TokenShop then
+		local want = csv(S.GuildShopItems)
+		local shop = GM.TokenShop.Shops and GM.TokenShop.Shops.guild
+		for _, it in ipairs(shop and shop.items or {}) do
+			if want[it.id] and (tonumber(M(GM.TokenShop, "Coins", D, "guild")) or 0) - (tonumber(it.price) or 0) >= S.TokenKeep then call("TokenShop", "buy", "guild", it.id) end
+		end
+	end
+end)
+loop(20, function() -- tavern: collect finished parties, send eligible ones
+	if not (S.Tavern and D.owned and GM.Tavern) then return end
+	local Tv = GM.Tavern
+	local t0 = M(Tv, "Now") or now()
+	for _, r in ipairs(M(Tv, "Runs", D, t0) or {}) do
+		if type(r) == "table" and (tonumber(r.left) or 1) <= 0 then if ok(call("Tavern", "collect", r.slot)) then note("Tavern party back") end end
+	end
+	local day, re, done = M(Tv, "Today", D, t0)
+	local board = M(Tv, "Board", LP.UserId, day, re)
+	if type(board) ~= "table" then return end
+	local busy = {}
+	for _, k in ipairs(owned()) do if M(Tv, "IsAway", D, k, t0) then busy[k] = true end end
+	if S.ProtectTeam then for _, k in ipairs(D.team or {}) do busy[k] = true end end
+	for i, ms in ipairs(board) do
+		local idx = ms.idx or i
+		local sent = type(done) == "table" and table.find(done, idx)
+		local hours = tonumber(ms.hours or ms.h) or 0
+		if not sent and (hours == 0 or hours <= S.TavernMax) then
+			local party = {}
+			for _, rq in ipairs(ms.reqs or {}) do
+				local need = tonumber(rq.n) or 1
+				for _, k in ipairs(owned()) do
+					if need > 0 and #party < (ms.size or 4) and not busy[k] and not table.find(party, k) and M(Tv, "Fits", rq, k) then party[#party + 1] = k need -= 1 end
+				end
+			end
+			for _, k in ipairs(owned()) do if #party < (ms.size or 4) and not busy[k] and not table.find(party, k) then party[#party + 1] = k end end
+			local met = M(Tv, "Met", D, ms, party)
+			if type(met) == "table" and met.all and met.full then
+				if ok(call("Tavern", "send", idx, party)) then note("Tavern party sent") for _, k in ipairs(party) do busy[k] = true end end
+			end
+		end
+	end
+end)
+
+----------------------------------------------------------------- rewards
+local function fetchWebCodes()
+	local list, seen = {}, {}
+	local function add(c)
+		c = tostring(c):gsub("&nbsp;", ""):gsub("&amp;", "&")
+		c = c:match("^[%w_%-]+") or ""
+		if #c > 1 and #c < 40 and not seen[c:lower()] then seen[c:lower()] = true list[#list + 1] = c end
+	end
+	local ok, body = pcall(game.HttpGet, game, "https://robloxden.com/game-codes/anime-pixel-legends")
+	if ok and type(body) == "string" then
+		for exp, code in body:gmatch('data%-expired="(%a+)".-data%-copy="([^"]+)"') do if exp == "false" then add(code) end end
+	end
+	local ok2, b2 = pcall(game.HttpGet, game, "https://beebom.com/anime-pixel-legends-codes/")
+	if ok2 and type(b2) == "string" and #b2 > 0 then
+		local cut = b2:find("[Ee]xpired [^<]-[Cc]odes")
+		for code in (cut and b2:sub(1, cut) or b2):gmatch("<li>%s*<strong>([^<]+)</strong>") do add(code) end
+	end
+	return list
+end
+local codesDone = {}
+local webCodes, webCodeAt = nil, 0
+loop(45, function()
+	if not D.owned then return end
+	if S.Claims then
+		local cl = M(GM.Meta, "Claimable", D) or {}
+		call("Claim", "all")
+		if cl.daily ~= false then call("Claim", "daily") end
+		call("Claim", "offline")
+		call("Claim", "bonus")
+		call("Claim", "group")
+		for _, m in ipairs(type(cl.missions) == "table" and cl.missions or {}) do if type(m) == "table" and m.id then call("Claim", "mission", m.id) end end
+		for _, m in ipairs(type(cl.milestones) == "table" and cl.milestones or {}) do if type(m) == "table" and m.id then call("Claim", "milestone", m.id) end end
+	end
+	if S.LootBags then
+		if (D.lootBags or 0) > 0 then call("Guild", "openbag") end
+		if (D.wbBags or 0) > 0 then call("WorldBoss", "openbag") end
+	end
+			local function tryCode(c)
+		local st = codesDone[c]
+		if c == "" or not (st == nil or (st ~= true and os.clock() >= st)) then return end
+		local r = call("Code", c)
+		if ok(r) then
+			codesDone[c] = true
+			note("Code " .. c .. ": redeemed")
+		else
+			local msg = tostring(r and r.msg or "")
+			local wait = msg:lower():match("wait (%d+)")
+			local low = msg:lower()
+			local retry = low:find("level") and 3600 or (low:find("slow") and 10) or (wait and (tonumber(wait) + 5) or (tonumber(S.CodesRetry) or 300))
+			codesDone[c] = os.clock() + retry
+			note("Code " .. c .. ": " .. (msg ~= "" and msg or "failed, retrying later"))
+		end
+	end
+	for c in (tostring(S.Codes or ""):gsub("[\r\n]+", ",") .. ","):gmatch("%s*([^,]-)%s*,") do tryCode(c) task.wait(1.2) end
+	if S.WebCodes then
+		if os.clock() >= webCodeAt then webCodeAt = os.clock() + 1800 webCodes = fetchWebCodes() end
+		for _, c in ipairs(type(webCodes) == "table" and webCodes or {}) do tryCode(c) task.wait(1.2) end
+	end
+	if S.ArenaShop and GM.TokenShop then
+		local want = csv(S.ArenaShopItems)
+		local shop = GM.TokenShop.Shops and GM.TokenShop.Shops.arena
+		for _, it in ipairs(shop and shop.items or {}) do if want[it.id] then call("TokenShop", "buy", "arena", it.id) end end
+	end
+	if S.Gifts then for _, gt in ipairs(type(D.giftTokens) == "table" and D.giftTokens or {}) do if type(gt) == "table" and gt.key then call("Gift", "voucher", gt.key) end end end
+		if S.Tutorial and (tonumber(D.tut) or 2) < 2 then
+		for _ = 1, 3 do pcall(function() call("Tutorial", "done") end) task.wait(0.6) end
+	end
+end)
+
+----------------------------------------------------------------- the game's own switches, kept in sync with the hub
+local wrSet = false
+loop(5, function()
+	if not D.opts then return end
+	if S.AutoSpecials and D.auto ~= true then fire("Setting", "auto", true) D.auto = true end
+	if S.SpeedPick ~= "Off" then applySpeed() end
+	local wr = math.floor(S.WaveReset)
+	if (wr > 0 or wrSet) and (tonumber(D.opts.waveReset) or 0) ~= wr then opt("waveReset", wr) wrSet = wr > 0 end -- 0 leaves your own in-game setting alone
+	if S.LowFx and (tonumber(D.opts.fx) or 2) ~= 1 then opt("fx", 1) end
+	if S.SkipAnim and D.opts.skipSummon ~= true then opt("skipSummon", true) end
+	if S.SecretFight and D.opts.sbAuto ~= true and not S.SecretPower then opt("sbAuto", true) end
+	if S.Rush and S.RushBank == 0 and D.opts.rushAuto ~= true then opt("rushAuto", true) end
+end)
+
+----------------------------------------------------------------- menu
+local hop
+local T = UI.tab("Play")
+T:section("Battle")
+T:toggle("Auto specials​​", "AutoSpecials", save, "Turns on the game's own auto specials.")
+T:choice("Battle speed", "SpeedPick", (function() local t = speedOptions() table.insert(t, "Off") return t end)(), save, "Never above what your account has unlocked.")
+T:toggle("Auto gear abilities​​", "GearAb", save, "Taps gear abilities the moment they're ready.")
+T:toggle("Reduce battle effects​​", "LowFx", save, "Sets the game's effects to the lowest level.")
+T:slider("Wave reset farm (0 = off)", "WaveReset", 0, 500, 5, save, "The game's own wave reset: infinite mode goes back after this wave.")
+T:section("Mode queue")
+T:toggle("Run the mode queue​​", "Queue", save, "Starts every enabled mode below and on the Bosses tab, in the order you set, whenever you're idle in infinite.")
+local queueOrderLabel
+local function queueList()
+	local t = {}
+	for n in (S.Order .. ","):gmatch("%s*([^,]-)%s*,") do if n ~= "" then t[#t + 1] = n end end
+	return t
+end
+local function refreshQueueOrder()
+	local t = queueList()
+	queueOrderLabel("<b>Queue order:</b> " .. (#t > 0 and table.concat(t, "  →  ") or "empty"))
+end
+T:choice("Mode to edit", "QueueEdit", {"WorldBoss", "GuildBoss", "BossRush", "Raid", "ElemRush", "Arena", "Dungeon", "Story"}, save)
+T:button("Add that mode to the end", function()
+	if not table.find(queueList(), S.QueueEdit) then
+		S.Order = (#queueList() > 0 and (S.Order .. ",") or "") .. S.QueueEdit
+		save() refreshQueueOrder()
+	end
+end)
+T:button("Remove that mode", function()
+	local t = {}
+	for _, n in ipairs(queueList()) do if n ~= S.QueueEdit then t[#t + 1] = n end end
+	S.Order = table.concat(t, ",") save() refreshQueueOrder()
+end)
+T:button("Move that mode up", function()
+	local t = queueList()
+	for i, n in ipairs(t) do if n == S.QueueEdit and i > 1 then t[i], t[i - 1] = t[i - 1], t[i] break end end
+	S.Order = table.concat(t, ",") save() refreshQueueOrder()
+end)
+T:button("Move that mode down", function()
+	local t = queueList()
+	for i, n in ipairs(t) do if n == S.QueueEdit and i < #t then t[i], t[i + 1] = t[i + 1], t[i] break end end
+	S.Order = table.concat(t, ",") save() refreshQueueOrder()
+end)
+queueOrderLabel = T:label("")
+refreshQueueOrder()
+T:section("Story")
+T:choice("Auto story", "Story", {"Off", "Progress", "Repeat"}, save, "Progress = next unbeaten stage, map after map. Repeat = farm one stage.")
+T:choice("Difficulty", "StoryDiff", storyDiffOptions(), save, "Auto moves to the next difficulty once one is beaten.")
+T:slider("Repeat stage", "StoryStage", 1, (GM.Story and GM.Story.Count) or 65, 1, save)
+T:slider("Power gate (%)", "PowerGate", 0, 150, 5, save, "Only starts a stage, raid or boss once your power reaches this % of the recommended power.")
+T:section("Defeats")
+T:toggle("Retry on defeat​​", "Retry", save)
+T:slider("Rest after losses in a row (0 = never)", "RestAfter", 0, 10, 1, save)
+T:slider("Rest for (minutes)", "RestMins", 1, 60, 1, save)
+T:toggle("Use revive tokens​​", "Revive", save, "Only when a revive is offered.")
+T:slider("Keep revive tokens", "ReviveKeep", 0, 50, 1, save)
+T:slider("Revives per session", "ReviveMax", 1, 50, 1, save)
+
+T = UI.tab("Bosses")
+T:section("Raid")
+T:toggle("Auto solo raid​​", "Raid", save, "Needs the mode queue on.")
+T:toggle("Pick the strongest boss I can beat​​", "RaidAutoBoss", save, "Chooses the raid boss from your power instead of the Boss choice below.")
+T:choice("Boss", "RaidBoss", (function() local t = {"First unlocked"} for _, k in ipairs(GM.Raid and GM.Raid.List or {}) do t[#t + 1] = k end return t end)(), save)
+T:choice("Difficulty", "RaidDiff", (function() local t = {} for _, d in ipairs(GM.Raid and GM.Raid.Diffs or {}) do t[#t + 1] = d.name end if #t == 0 then t[1] = "NORMAL" end return t end)(), save)
+T:section("Boss rush")
+T:toggle("Auto boss rush​​", "Rush", save, "Joins as soon as the cooldown ends.")
+T:choice("Rush", "RushPick", (function() local t = {"First"} for _, r in ipairs(GM.BossRush and GM.BossRush.Rushes or {}) do t[#t + 1] = r.name or r.id end return t end)(), save)
+T:slider("Bank after boss (0 = never)", "RushBank", 0, 20, 1, save, "Takes the pile after this many bosses instead of risking it.")
+T:section("Elemental rush")
+T:toggle("Auto elemental rush​​", "Elem", save)
+T:choice("Boss", "ElemBoss", (function() local t = {"Any"} for k, b in pairs(GM.ElemRush and GM.ElemRush.Bosses or {}) do t[#t + 1] = type(b) == "table" and b.name or tostring(k) end return t end)(), save)
+T:section("Other bosses")
+T:toggle("Auto world boss​​", "WB", save, "Fights it whenever it's up.")
+T:toggle("Auto guild boss​​", "GBoss", save, "Uses your daily tries and claims the loot.")
+T:toggle("Auto fight secret bosses​​", "SecretFight", save)
+T:toggle("Secret boss power check​​", "SecretPower", save, "Skips a secret boss stronger than your team.")
+T:section("PvP + dungeon")
+T:toggle("Auto arena​​", "Arena", save, "Fights the weakest opponent offered.")
+T:slider("Max opponent power (% of yours)", "ArenaMax", 50, 200, 5, save)
+T:toggle("Auto dungeon (solo)​​", "Dungeon", save, "Starts a solo run and takes the best floor reward.")
+T:slider("Dungeon difficulty", "DungeonDiff", 1, 5, 1, save)
+
+T = UI.tab("Summon")
+T:section("Auto summon")
+T:toggle("Auto summon​​", "Summon", save, "Gems only. Paid summons are never used.")
+T:choice("Banner", "Banner", bannerOptions(), save)
+T:choice("Summon tier", "Tier", tierOptions(), save)
+T:choice("Batch", "Batch", {1, 10, 50}, save)
+T:slider("Keep at least (gems)", "GemReserve", 0, 1000000, 1000, save)
+T:slider("Summons per session (0 = no limit)", "SummonMax", 0, 5000, 10, save)
+T:toggle("Stop after a new mythic​​", "StopMythic", save)
+T:input("Stop when I own", "names, comma separated", function(t, enter) if enter then S.Want = t save() notify("Summon", t ~= "" and ("Stops once you own: " .. t) or "No stop list") end end)
+T:section("Other")
+T:toggle("Auto free summon​​", "FreeSummon", save)
+T:toggle("Skip summon animation​​", "SkipAnim", save)
+T:slider("Gem cap for all auto-spenders (0 = none)", "GemCap", 0, 5000000, 5000, save, "Summons, awakening and guild donations all count towards it.")
+local luckLabel = T:label("…")
+
+T = UI.tab("Heroes")
+T:section("Team")
+T:toggle("Auto best team​​", "BestTeam", save)
+T:choice("Team style", "TeamMode", {"Meta (2 front, healer, damage)", "Classic (1 tank, 2 fighters, 1 healer)", "Strongest now", "Team up buffs (bonus first)"}, save, "Classic: early-game setup. A missing role is filled with your next best hero.")
+T:toggle("Top rarity first​​", "RarityFirst", save, "Picks the highest rarity heroes (Divine > Secret > Mythic > ...) before level, so a new Mythic beats a level 80 Legendary. Ignores the join-level slider.")
+T:slider("New pulls join at level % (0 = straight away)", "SwapLevel", 0, 100, 5, save)
+T:section("Secret / Divine heroes")
+T:toggle("Auto redeem secret / divine heroes​​", "UseSecret", save, "Uses Secret and Divine hero items from your inventory (the game's USE button), so the hero joins your fighters. A used copy can no longer be traded.")
+T:choice("Redeem", "SecretMode", {"New heroes only", "New heroes + extra grades"}, save, "New heroes only: never spends a copy on a hero you already own. Extra grades: also uses copies for +1 grade (until maxed).")
+T:toggle("Also limited mythics​​", "SecretLimited", save, "Includes Limited Mythic hero items.")
+T:section("Gamemode loadouts")
+T:toggle("Auto switch by gamemode​​", "AutoLoadout", save, "When a mode starts, puts on the team, pet and gear you saved for it.")
+T:choice("Mode", "LoadoutMode", LOAD_MODES, save)
+T:button("Save my current team + pet + gear for that mode", function()
+	S.Loadouts = type(S.Loadouts) == "table" and S.Loadouts or {}
+	S.Loadouts[S.LoadoutMode] = captureLoadout()
+	save()
+	notify("Loadouts", "Saved for " .. S.LoadoutMode)
+end)
+T:button("Put that mode's loadout on now", function()
+	local did, refused = applyLoadout(S.LoadoutMode)
+	if not did then notify("Loadouts", "Nothing saved for " .. S.LoadoutMode)
+	elseif (tonumber(refused) or 0) > 0 then notify("Loadouts", "Applied " .. S.LoadoutMode .. " · " .. refused .. " requests refused", C.red)
+	else notify("Loadouts", "Applied " .. S.LoadoutMode) end
+end)
+T:button("Clear that mode's loadout", function()
+	if type(S.Loadouts) == "table" then S.Loadouts[S.LoadoutMode] = nil save() end
+	notify("Loadouts", "Cleared " .. S.LoadoutMode)
+end)
+T:section("Levels")
+T:toggle("Auto level with scrolls​​", "AutoLevel", save)
+T:choice("Who", "LevelWho", {"Team", "All owned"}, save)
+T:choice("Order", "LevelOrder", {"Lowest first", "Highest first"}, save)
+T:slider("Target level (0 = max)", "TargetLevel", 0, 80, 1, save)
+T:slider("Keep scrolls of each size", "ScrollKeep", 0, 100, 1, save)
+T:section("Growth")
+T:toggle("Auto awaken​​", "Awaken", save)
+T:toggle("Auto craft medals​​", "Medals", save, "Spends ore on medals heroes need to awaken.")
+T:toggle("Auto apply duplicates​​", "Dupes", save)
+T:toggle("Auto bond focus​​", "Bond", save, "Focuses bond xp on the team member with the lowest bond.")
+T:toggle("Auto skill points​​", "Skill", save)
+T:choice("Skill path", "SkillPath", {"Branch 1 first", "Balanced"}, save)
+
+T = UI.tab("Gear")
+T:section("Equip + upgrade")
+local gearRarityNames = {}
+for i, r in ipairs(GM.Meta and GM.Meta.GearRarities or {}) do gearRarityNames[i] = tostring(type(r) == "table" and r.name or r) end
+if #gearRarityNames == 0 then gearRarityNames = {"Common", "Rare", "Epic", "Legendary", "Mythic", "Limited", "Secret", "Divine"} end
+S.UpgradeMinName = S.UpgradeMinName or gearRarityNames[S.UpgradeMin] or gearRarityNames[1]
+S.SalvageMaxName = S.SalvageMaxName or gearRarityNames[S.SalvageMax] or gearRarityNames[1]
+T:toggle("Auto equip best gear​​", "EquipGear", save, "Best two pieces on your four fielded heroes only.")
+T:toggle("Gear by hero role​​", "GearByRole", save, "Picks pieces by their stats for each hero's role: HP / defense on tanks, healing on healers, energy on supports, attack / crit on damage dealers.")
+T:toggle("Auto upgrade worn gear​​", "UpgradeGear", save)
+T:choice("Upgrade from rarity", "UpgradeMinName", gearRarityNames, function(v) S.UpgradeMin = table.find(gearRarityNames, v) or S.UpgradeMin save() end, "Worn gear of this rarity and up is upgraded.")
+T:toggle("Auto reforge worn gear​​", "Reforge", save, "Uses the game's auto reforge up to the grade you pick.")
+T:choice("Reforge target grade", "ReforgeTier", {"C", "B", "A", "S", "X"}, save, "Reforges until this tier or better. X is the best.")
+T:slider("Keep ore", "OreKeep", 0, 100000, 100, save)
+T:section("Spare gear")
+T:toggle("Auto salvage spares​​", "Salvage", save, "Never touches worn, upgraded or locked gear.")
+T:choice("Salvage up to rarity", "SalvageMaxName", gearRarityNames, function(v) S.SalvageMax = table.find(gearRarityNames, v) or S.SalvageMax save() end, "Only spare gear up to this rarity is salvaged.")
+T:section("Crests")
+local crestRarityNames = {}
+for i, r in ipairs(GM.Crests and GM.Crests.Rarities or {}) do crestRarityNames[i] = tostring(r.name) end
+if #crestRarityNames == 0 then crestRarityNames = {"Common", "Epic", "Legendary", "Mythic", "Secret"} end
+S.CrestRarityName = S.CrestRarityName or crestRarityNames[S.CrestRarity] or crestRarityNames[#crestRarityNames]
+S.CrestEquipName = S.CrestEquipName or crestRarityNames[S.CrestEquipMin] or crestRarityNames[1]
+T:toggle("Auto roll crests​​", "Crests", save, "The game's auto roll on each team member until the rarity you pick.")
+T:choice("Target crest rarity", "CrestRarityName", crestRarityNames, function(v) S.CrestRarity = table.find(crestRarityNames, v) or S.CrestRarity save() end, "Rolls until every hero reaches this rarity.")
+T:slider("Keep crest tokens", "CrestKeep", 0, 10000, 10, save)
+T:input("Crest heroes (keys, empty = team)", S.CrestHeroes, function(t, enter) if enter then S.CrestHeroes = t save() end end)
+T:toggle("Auto equip new crests​​", "CrestAutoEquip", save, "When a crest is waiting on a hero, equips it instead of asking KEEP OLD / EQUIP NEW.")
+T:choice("Only equip at crest rarity", "CrestEquipName", crestRarityNames, function(v) S.CrestEquipMin = table.find(crestRarityNames, v) or S.CrestEquipMin save() end, "Common = any. It never replaces a crest of a higher rarity.")
+T:button("Use my current team as crest targets", function()
+	S.CrestHeroes = table.concat(D.team or {}, ",") save() notify("Crests", "Targets: " .. (S.CrestHeroes ~= "" and S.CrestHeroes or "team"))
+end)
+
+T = UI.tab("Pets")
+T:section("Eggs")
+T:toggle("Auto hatch eggs​​", "Hatch", save)
+T:slider("Hatch per go", "HatchBatch", 1, 50, 1, save)
+T:slider("Keep eggs", "EggKeep", 0, 500, 1, save)
+T:toggle("Auto hatch beast eggs​​", "Beast", save)
+T:section("Pets")
+T:toggle("Auto equip best pet​​", "EquipPet", save)
+T:toggle("Auto fuse spare copies​​", "Fuse", save)
+T:toggle("Auto sell extra pets​​", "SellPets", save)
+T:slider("Keep copies per species", "KeepPets", 1, 10, 1, save)
+T:toggle("Protect shiny pets​​", "KeepShiny", save)
+T:section("Ramen")
+T:choice("Meal", "Meal", mealOptions(), save)
+T:toggle("Auto cook​​", "Cook", save)
+T:slider("Keep cooked", "MealKeep", 1, 20, 1, save)
+T:toggle("Auto eat​​", "Eat", save, "Eats when no meal buff is running.")
+
+T = UI.tab("Guild")
+T:section("Guild")
+T:toggle("Auto join a guild​​", "JoinGuild", save, "Joins your preferred guild, or the first open one.")
+T:input("Preferred guild ID", "guild id + Enter", function(t, enter) if enter then S.GuildId = t save() end end)
+T:toggle("Daily check-in + donation​​", "GuildDaily", save)
+T:choice("Daily donation", "Donate", {0, 1000, 10000, 100000}, save)
+T:toggle("Auto claim guild rewards​​", "GuildClaims", save, "Quests, milestones, the chest and boss loot.")
+T:toggle("Auto guild shop​​", "GuildShop", save)
+T:input("Guild shop items", S.GuildShopItems, function(t, enter) if enter then S.GuildShopItems = t save() end end)
+T:slider("Keep guild tokens", "TokenKeep", 0, 10000, 10, save)
+T:section("Tavern")
+T:toggle("Auto tavern quests​​", "Tavern", save, "Sends eligible parties and collects them when they're back.")
+T:slider("Longest quest (hours)", "TavernMax", 1, 48, 1, save)
+T:toggle("Keep my team home​​", "ProtectTeam", save)
+
+T = UI.tab("Rewards")
+T:section("Claims")
+T:toggle("Auto claim rewards​​", "Claims", save, "Daily, missions, milestones, index, offline, bonus and group rewards.")
+T:toggle("Auto open loot bags​​", "LootBags", save)
+T:toggle("Auto claim gifts​​", "Gifts", save)
+T:toggle("Finish the tutorial​​", "Tutorial", save)
+T:input("Codes", "code1, code2 + Enter", function(t, enter) if enter then S.Codes = t save() notify("Codes", "Redeeming…") end end)
+T:toggle("Fetch codes from the web​​", "WebCodes", save, "Reads the public code lists (RobloxDen + Beebom) every 30 minutes and tries new ones. Codes that need a higher level retry in an hour.")
+T:section("Shops")
+T:toggle("Auto arena shop​​", "ArenaShop", save)
+T:input("Arena shop items", S.ArenaShopItems, function(t, enter) if enter then S.ArenaShopItems = t save() end end)
+T:section("Session")
+local sesLabel = T:label("…")
+
+T = UI.tab("Extras")
+T:section("General")
+-- Stizzyyy auto reconnect v1
+do
+(function(ctx)
+	local G = getgenv and getgenv() or _G
+	if not ctx.isolated and G.StizzyyyAutoReconnect then G.StizzyyyAutoReconnect.stop() end
+	local GS = game:GetService("GuiService")
+	local TP = game:GetService("TeleportService")
+	local HS = game:GetService("HttpService")
+	local player = game:GetService("Players").LocalPlayer
+	local R = {alive=true,enabled=true,attempts=0,pending=false,links={},nextAt=0,placeId=game.PlaceId}
+	local clock = ctx.clock or os.clock
+	local cfg = "StizzyyyAutoReconnect.json"
+	local names = {DisconnectConnectionLost=true,DisconnectTimeout=true,DisconnectReceivePacketError=true,
+		DisconnectReceivePacketStreamError=true,DisconnectSendPacketError=true,DisconnectRaknetErrors=true,
+		DisconnectNoResponse=true,DisconnectTransportIoInternetError=true}
+	local codes = {}
+	pcall(function() for _,e in ipairs(Enum.ConnectionError:GetEnumItems()) do if names[e.Name] then codes[e.Value]=true end end end)
+	function R.supported(code)
+		if typeof(code)=="EnumItem" then return names[code.Name]==true end
+		return codes[tonumber(code)]==true
+	end
+	local function say(msg)
+		R.status=msg
+		if ctx.notice then pcall(ctx.notice,msg) end
+	end
+	local function connect(signal,fn)
+		R.links[#R.links+1]=signal:Connect(fn)
+	end
+	function R.stop()
+		R.alive=false R.pending=false
+		for _,c in ipairs(R.links) do c:Disconnect() end table.clear(R.links)
+		if not ctx.isolated and G.StizzyyyAutoReconnect==R then G.StizzyyyAutoReconnect=nil end
+	end
+	if not ctx.isolated then G.StizzyyyAutoReconnect=R end
+	pcall(function() local t=HS:JSONDecode(readfile(cfg)) if type(t.enabled)=="boolean" then R.enabled=t.enabled end end)
+	function R.setEnabled(v)
+		R.enabled=v==true R.pending=false R.attempts=0 R.exhausted=false
+		if not ctx.isolated then
+			local ok=pcall(function() writefile(cfg,HS:JSONEncode({enabled=R.enabled})) end)
+			if not ok then say("Setting applies this session; the executor could not save it.") end
+		end
+	end
+	local function getCode()
+		if ctx.getCode then return ctx.getCode() end
+		local ok,code=pcall(GS.GetErrorCode,GS)
+		if ok and code and (typeof(code)~="EnumItem" or code.Value~=0) and code~=0 then return code end
+		-- Fallback for executors that cannot read the engine error code. Never infer from kick text.
+		local prompt=game:GetService("CoreGui"):FindFirstChild("RobloxPromptGui")
+		prompt=prompt and prompt:FindFirstChild("promptOverlay")
+		prompt=prompt and prompt:FindFirstChild("ErrorPrompt")
+		if prompt and prompt.Visible then
+			for _,d in ipairs(prompt:GetDescendants()) do
+				if d:IsA("TextLabel") then
+					local n=d.Text:match("[Ee]rror [Cc]ode:%s*(%d+)")
+					if n then return tonumber(n) end
+				end
+			end
+		end
+		return 0
+	end
+	R.readCode=getCode
+	function R.tick()
+		if not R.alive then return end
+		if not ctx.gui.Parent then R.stop() return end
+		if not R.enabled then return end
+		local ok,code=pcall(getCode)
+		if not ok then R.status="Disconnect detection unavailable on this executor" return end
+		if not R.supported(code) then
+			R.pending=false R.attempts=0 R.exhausted=false R.transferring=false return
+		end
+		if R.exhausted then return end
+		local now=clock()
+		if not R.pending then R.pending=true R.nextAt=now+5 say("Connection lost. Reconnect attempt in 5 seconds.") end
+		if R.transferring and now-(R.transferAt or now)<45 then return end
+		if now<R.nextAt then return end
+		R.transferring=false R.attempts+=1
+		say("Reconnecting ("..R.attempts.."/5). Your internet must be available.")
+		R.nextAt=now+math.min(60,5*2^R.attempts)
+		local good,err=pcall(function()
+			if ctx.teleport then ctx.teleport(R.placeId) else TP:Teleport(R.placeId,player) end
+		end)
+		if not good then R.lastError=tostring(err) end
+		if R.attempts>=5 then R.exhausted=true say("Reconnect attempts finished. Rejoin manually if the connection is still unavailable.") end
+	end
+	ctx.addToggle(R.enabled,R.setEnabled)
+	connect(ctx.gui.AncestryChanged,function() if not ctx.gui.Parent then R.stop() end end)
+	if not ctx.manual then
+		pcall(function() connect(TP.TeleportInitFailed,function(p)
+			if p==player and R.pending then R.transferring=false end
+		end) end)
+		pcall(function() connect(player.OnTeleport,function(state)
+			if R.pending and (state==Enum.TeleportState.Started or state==Enum.TeleportState.InProgress) then
+				R.transferring=true R.transferAt=clock()
+			elseif state==Enum.TeleportState.Failed then R.transferring=false end
+		end) end)
+		-- Rejoin the experience entry place, not a reserved run instance. Public game metadata only.
+		task.spawn(function()
+			local ok,t=pcall(function() return HS:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games?universeIds="..game.GameId)) end)
+			if ok and t.data and t.data[1] and t.data[1].id==game.GameId then
+				local root=t.data[1].rootPlace
+				if root and type(root.id)=="number" then R.placeId=root.id end
+			end
+		end)
+		task.spawn(function() while R.alive do pcall(R.tick) task.wait(1) end end)
+	end
+	return R
+end)({gui=Gui,addToggle=function(enabled,changed) S.X_AutoReconnect=enabled T:toggle("Auto reconnect\u{200B}\u{200B}","X_AutoReconnect",function() changed(S.X_AutoReconnect) end,"Retries five times after a connection loss or timeout, with increasing delays. May return to the lobby. Needs Roblox and the executor to stay running. Use Reload after teleports to restart the hub.") end})
+end
+
+T:toggle("Live panel​​", "Panel", save, "Small draggable panel: mode, power, wave, gems, spending, egg and claim counts.")
+T:toggle("Anti-AFK​​", "AntiAFK", save, "Stops Roblox kicking you for idling.")
+T:toggle("Notifications​​", "Notify", save)
+T:toggle("Reload the hub after teleports​​", "ReloadTP", function() save() if S.ReloadTP then H.queueReload() elseif clear_teleport_queue then pcall(clear_teleport_queue) H.queued = false end end)
+T:button("Stop every auto feature", function()
+	for k, v in pairs(S) do if type(v) == "boolean" and not ({Panel = true, Notify = true, AntiAFK = true, ReloadTP = true, KeepShiny = true, ProtectTeam = true, StopMythic = true, SecretPower = true, Retry = true})[k] then S[k] = false end end
+				S.Story = "Off"
+	fire("Setting", "storyAuto", false)
+	if type(D) == "table" and D.storyAuto then D.storyAuto = false end
+	S.SpeedPick = "Off"
+	S.WaveReset = 0
+	local G = getgenv and getgenv() or _G
+	if G.StizzyyyAutoReconnect and G.StizzyyyAutoReconnect.setEnabled then pcall(G.StizzyyyAutoReconnect.setEnabled, false) end
+	save() UI.refresh() notify("Anime Pixel Legends Hub", "Every auto feature is off", C.clay)
+end)
+T:section("Config")
+local cfgBox = T:input("Config text", "paste a config + Enter to import", function(t, enter)
+	if enter and #t > 0 then
+		local good, n = configImport(t) if good then UI.refresh() end
+		notify("Config", good and ("Imported " .. n .. " settings") or "That is not a valid config", good and C.clay or C.red)
+	end
+end)
+T:button("Export my config into the box", function()
+	local json = configExport()
+	if json and cfgBox then cfgBox.Text = json end
+	notify("Config", json and "Exported · copy it from the box" or "Could not export", C.clay)
+end)
+T:button("Copy the box to my clipboard", function()
+	if cfgBox and setclipboard then setclipboard(cfgBox.Text) notify("Config", "Copied") end
+end)
+T:section("Performance")
+T:toggle("Turn off 3D rendering​​", "No3D", save, "Black screen and much less GPU, for AFK time.")
+T:section("Server")
+T:button("Rejoin", function() hop("rejoin") end)
+T:button("Server hop", function() hop("any") end)
+T:button("Join a small server", function() hop("small") end)
+T:button("Join a full server", function() hop("full") end, "A server with very limited spots left")
+T:input("Join by server ID", "Job ID + Enter", function(t, enter) if enter and #t > 10 then pcall(game:GetService("TeleportService").TeleportToPlaceInstance, game:GetService("TeleportService"), game.PlaceId, t, LP) end end)
+T:button("Copy this server's ID", function() if setclipboard then setclipboard(game.JobId) notify("Server", "Copied") end end)
+T:button("Unload", function() H.Unload() end, "Stops everything and removes the menu")
+T:section("Changelog")
+T:label((function() local t = {} for _, e in ipairs(CHANGELOG) do t[#t + 1] = "<b>" .. e[1] .. "</b>  " .. e[2] end return #t > 0 and table.concat(t, string.char(10)) or "First version." end)())
+
+----------------------------------------------------------------- extras backend
+conn(LP.Idled, function()
+	if not S.AntiAFK then return end
+	fire("Afk")
+	local VU = game:GetService("VirtualUser")
+	VU:CaptureController() VU:ClickButton2(Vector2.new())
+end)
+conn(UIS.InputBegan, function(i, gp)
+	if gp then return end
+	if i.KeyCode == Enum.KeyCode.F6 then H.paused = not H.paused notify("Anime Pixel Legends Hub", H.paused and "Paused · F6 to resume" or "Resumed", C.clay) end
+end)
+local RELOAD = RELOAD_URL ~= "" and ('if not game:IsLoaded() then game.Loaded:Wait() end task.wait(3) loadstring(game:HttpGet("' .. RELOAD_URL .. '"))()') or nil
+if not RELOAD and clear_teleport_queue then pcall(clear_teleport_queue) end -- drop any reload the original hub queued
+local function queueReload() if RELOAD and queue_on_teleport and S.ReloadTP and not H.queued then H.queued = true pcall(queue_on_teleport, RELOAD) end end
+queueReload()
+if queue_on_teleport then conn(LP.OnTeleport, function(st) if st == Enum.TeleportState.Started then queueReload() end end) end
+H.queueReload = queueReload
+do local r3d loop(1, function() if S.No3D ~= r3d then r3d = S.No3D set3d(not r3d) end end) end
+function hop(mode)
+	local TPS = game:GetService("TeleportService")
+	if mode == "rejoin" then notify("Server", "Rejoining…") pcall(TPS.TeleportToPlaceInstance, TPS, game.PlaceId, game.JobId, LP) return end
+	local max = Players.MaxPlayers
+	local lo = max <= 6 and 1 or 2
+	local hi = math.min(5, math.max(lo, math.floor(max / 2)))
+	local picks, cursor, reached = {}, nil, false
+	for _ = 1, 3 do
+		local okH, body = pcall(game.HttpGet, game, "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=" .. (mode == "small" and "Asc" or "Desc") .. "&excludeFullGames=true&limit=100" .. (cursor and ("&cursor=" .. cursor) or ""))
+		local ok2, t = pcall(Http.JSONDecode, Http, okH and body or "")
+		if not (ok2 and type(t) == "table") then break end
+		reached = true
+		for _, sv in ipairs(t.data or {}) do
+			local free = (sv.maxPlayers or 0) - (sv.playing or 0)
+			if sv.id ~= game.JobId and free > 0 and (mode ~= "full" or (free >= lo and free <= hi)) then picks[#picks + 1] = sv end
+		end
+		cursor = t.nextPageCursor
+		if #picks > 0 or not cursor then break end
+	end
+	if not reached then notify("Server", "Couldn't look up servers on this executor.") if mode ~= "full" then pcall(TPS.Teleport, TPS, game.PlaceId, LP) end return end
+	if #picks == 0 then notify("Server", mode == "full" and "No server with very limited spots right now. Try again in a bit." or "No other server found right now.") return end
+	if mode == "small" then table.sort(picks, function(x, y) return (x.playing or 0) < (y.playing or 0) end) end
+	local pick = mode == "small" and picks[1] or picks[math.random(#picks)]
+	notify("Server", mode == "full" and "Joining a server with very limited spots…" or mode == "small" and "Joining a small server…" or "Joining another server…")
+	if not pcall(TPS.TeleportToPlaceInstance, TPS, game.PlaceId, pick.id, LP) then notify("Server", "Couldn't join that server, try again.") end
+end
+
+----------------------------------------------------------------- live panel
+local panel = inst("Frame", {Size = UDim2.fromOffset(0, 0), AutomaticSize = Enum.AutomaticSize.XY, Position = UDim2.new(0, 16, 0, 70), BackgroundColor3 = C.bg, BackgroundTransparency = 0.15, BorderSizePixel = 0, Active = true}, Gui)
+inst("UICorner", {CornerRadius = UDim.new(0, 12)}, panel)
+inst("UIStroke", {Color = C.stroke, Transparency = 0.3}, panel)
+inst("UIPadding", {PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12)}, panel)
+local pl = inst("TextLabel", {Size = UDim2.fromOffset(250, 0), AutomaticSize = Enum.AutomaticSize.XY, BackgroundTransparency = 1, TextColor3 = C.text, RichText = true,
+	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, FontFace = Font.new("rbxasset://fonts/families/Montserrat.json"), TextSize = 13, LineHeight = 1.15}, panel)
+do
+	local drag, start, from
+	conn(panel.InputBegan, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag, start, from = true, i.Position, panel.Position end end)
+	conn(UIS.InputChanged, function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then local d = i.Position - start panel.Position = UDim2.new(from.X.Scale, from.X.Offset + d.X, from.Y.Scale, from.Y.Offset + d.Y) end end)
+	conn(UIS.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end end)
+end
+local MODE_NAME = {infinite = "Infinite", story = "Story", raid = "Raid", gboss = "Guild boss", erush = "Elemental rush", duel = "Duel", rush = "Boss rush", dg = "Dungeon", arena = "Arena", wb = "World boss", sb = "Secret boss", secret = "Secret boss"}
+local function fmt(n) n = tonumber(n) or 0 if n >= 1e6 then return string.format("%.1fM", n / 1e6) elseif n >= 1e3 then return string.format("%.1fK", n / 1e3) end return tostring(math.floor(n)) end
+task.spawn(function()
+	while H.alive do
+		pcall(function()
+			if SES.gems0 == nil and D.gems then SES.gems0 = D.gems end
+			local hex = "#" .. C.clay:ToHex()
+			local st = B.st or {}
+						local nested = type(st[B.mode]) == "table" and st[B.mode] or st
+			local wave = nested.wave or nested.w or nested.stage
+			local free = tonumber(M(GM.Defs, "FreeLeft", D, now())) or 0
+			local lines = {
+				string.format("<b>%s</b>%s · %s", MODE_NAME[B.mode] or B.mode, wave and (" · wave " .. tostring(wave)) or "", math.floor(os.clock() - B.since) .. "s"),
+				"Power " .. fmt(power()) .. " · team " .. #(D.team or {}) .. " · heroes " .. #owned(),
+				string.format("Gems %s (%s%s)", fmt(D.gems), (D.gems or 0) >= (SES.gems0 or 0) and "+" or "-", fmt(math.abs((D.gems or 0) - (SES.gems0 or 0)))),
+				string.format("Spent %s · summons %d · revives %d", fmt(SES.spent), SES.summons, SES.revives),
+				string.format("Eggs %d · bags %d · free summon %s", tonumber(D.petEggs) or 0, (tonumber(D.lootBags) or 0) + (tonumber(D.wbBags) or 0), free <= 0 and "ready" or ("in " .. math.floor(free / 60) .. "m")),
+			}
+			if os.clock() < SES.restUntil then lines[#lines + 1] = "Resting " .. math.ceil(SES.restUntil - os.clock()) .. "s after losses" end
+			for i = 1, math.min(3, #SES.log) do lines[#lines + 1] = "<font transparency=\"0.35\">" .. SES.log[i] .. "</font>" end
+			panel.Visible = S.Panel
+			panel.BackgroundColor3, pl.TextColor3 = C.bg, C.text
+			pl.Text = string.format("<b><font color=\"%s\">Anime Pixel Legends Hub</font></b>%s\n", hex, H.paused and "  · <b>paused</b>" or "") .. table.concat(lines, "\n")
+			luckLabel(string.format("Free summon: %s · this session: %d summons, %s gems spent", free <= 0 and "ready" or ("in " .. math.floor(free / 60) .. "m"), SES.summons, fmt(SES.spent)))
+			local q = {} for n, v in pairs(B.last) do q[#q + 1] = "<b>" .. n .. "</b>  " .. tostring(v) end
+			sesLabel((#SES.log > 0 and table.concat(SES.log, "\n") or "Nothing done yet.") .. (#q > 0 and ("\n\n" .. table.concat(q, "\n")) or ""))
+		end)
+		task.wait(1)
+	end
+end)
+
+function H.Unload()
+	H.alive = false
+	if H.queued and clear_teleport_queue then pcall(clear_teleport_queue) end
+	set3d(true)
+	for _, c in ipairs(H.conns) do pcall(c.Disconnect, c) end
+	for _, i in ipairs(H.insts) do pcall(i.Destroy, i) end
+	pcall(UI.destroy)
+	if G.HAPL == H then G.HAPL = nil end
+end
+notify("Anime Pixel Legends Hub", "Loaded · RightShift = menu · F6 = pause", C.clay)
+end
+HubBody()
